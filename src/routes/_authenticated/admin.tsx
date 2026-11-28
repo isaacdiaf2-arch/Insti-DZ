@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -58,9 +58,15 @@ import {
 import { LicensesPanel } from "@/components/dashboard/LicensesPanel";
 import { PlatformActivityLog } from "@/components/dashboard/PlatformActivityLog";
 import { TotpSettings } from "@/components/dashboard/TotpSettings";
-import { useAccount } from "@/lib/account";
+import { useAccount, roleHome, type AppRole } from "@/lib/account";
 
 export const Route = createFileRoute("/_authenticated/admin")({
+  beforeLoad: ({ context }) => {
+    const role = context.account?.role as AppRole | undefined;
+    if (role !== "platform_admin") {
+      throw redirect({ to: (role && roleHome[role]) || "/dashboard" });
+    }
+  },
   head: () => ({ meta: [
     { title: "إدارة المنصة واعتماد العقود | Insti DZ" },
     { name: "description", content: "مراجعة عقود المؤسسات والتوقيع الثاني وحفظ النسخ الرسمية في Insti DZ." },

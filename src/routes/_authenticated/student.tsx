@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DashboardShell, StatCard, EmptyState } from "@/components/dashboard/DashboardShell";
-import { useAccount } from "@/lib/account";
+import { useAccount, roleHome, type AppRole } from "@/lib/account";
 import { useScheduleView } from "@/lib/useScheduleView";
 import { TodayScheduleCard, WeekScheduleGrid } from "@/components/dashboard/ScheduleViews";
 import { useStudentQuiz, useStudentQuizzes, useSubmitQuiz } from "@/hooks/use-student-quizzes";
@@ -16,6 +16,12 @@ import { completeLesson, getStudentDashboardData } from "@/lib/curriculum.functi
 
 
 export const Route = createFileRoute("/_authenticated/student")({
+  beforeLoad: ({ context }) => {
+    const role = context.account?.role as AppRole | undefined;
+    if (role !== "student" && role !== "platform_admin") {
+      throw redirect({ to: (role && roleHome[role]) || "/dashboard" });
+    }
+  },
   component: StudentDashboard,
 });
 

@@ -643,6 +643,9 @@ export const createTeacherExam = createServerFn({ method: "POST" })
 export const getStudentDashboardData = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
+    if (!context.claims.roles.some((r) => r === "student" || r === "platform_admin")) {
+      throw new Error("غير مسموح: لوحة الطالب مخصصة للطلاب فقط.");
+    }
     const { getServiceDb } = await import("@/server/db/adapter");
     const db = await getServiceDb();
     const userId = context.userId;
@@ -676,6 +679,9 @@ export const getStudentDashboardData = createServerFn({ method: "POST" })
 export const getTeacherDashboardData = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
+    if (!context.claims.roles.some((r) => r === "teacher" || r === "institution_admin" || r === "platform_admin")) {
+      throw new Error("غير مسموح: لوحة الأستاذ مخصصة للأساتذة وإدارة المؤسسة فقط.");
+    }
     const { getServiceDb } = await import("@/server/db/adapter");
     const db = await getServiceDb();
     const userId = context.userId;

@@ -1,0 +1,15 @@
+node_modules
+dist
+dist-ssr
+.output
+.vinxi
+.tanstack
+.nitro
+.wrangler
+.env
+.env.*
+!.env.example
+*.log
+on-premise/secrets
+on-premise/backups
+on-premise/data

@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -25,7 +25,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { DashboardShell, StatCard, EmptyState } from "@/components/dashboard/DashboardShell";
 import { OfficialContractsPanel } from "@/components/dashboard/OfficialContractsPanel";
-import { useAccount } from "@/lib/account";
+import { useAccount, roleHome, type AppRole } from "@/lib/account";
 import { SchedulesManager } from "@/components/dashboard/SchedulesManager";
 import { uploadMedia } from "@/lib/storage.functions";
 import { submitPaymentProof } from "@/lib/payment.functions";
@@ -41,6 +41,12 @@ import { AssessmentsPanel } from "@/components/dashboard/AssessmentsPanel";
 
 
 export const Route = createFileRoute("/_authenticated/institution")({
+  beforeLoad: ({ context }) => {
+    const role = context.account?.role as AppRole | undefined;
+    if (role !== "institution_admin" && role !== "platform_admin") {
+      throw redirect({ to: (role && roleHome[role]) || "/dashboard" });
+    }
+  },
   head: () => ({ meta: [
     { title: "لوحة المؤسسة والعقود الإلكترونية | Insti DZ" },
     { name: "description", content: "إدارة المؤسسة التعليمية ومراجعة عقود Insti DZ وتوقيعها بأمان." },

@@ -1,6 +1,13 @@
 export const DEMO_INSTITUTION_EMAIL = "demo@studydz.dz";
+export const DEMO_INSTITUTION_NAME = "مؤسسة Insti DZ التجريبية";
 
 export type DemoRoleKey = "institution_admin" | "teacher" | "student";
+
+export const DEMO_ROLE_HOME: Record<DemoRoleKey, "/institution" | "/teacher" | "/student"> = {
+  institution_admin: "/institution",
+  teacher: "/teacher",
+  student: "/student",
+};
 
 export const DEMO_ACCOUNTS: Record<
   DemoRoleKey,

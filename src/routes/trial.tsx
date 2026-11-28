@@ -1,6 +1,6 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { CheckCircle2, Clock, Loader2, Rocket, Send } from "lucide-react";
 import { toast } from "sonner";
@@ -43,19 +43,22 @@ function TrialPage() {
   const send = useServerFn(submitTrialRequest);
   const startDemo = useServerFn(startDemoSession);
   const navigate = useNavigate();
+  const router = useRouter();
+  const queryClient = useQueryClient();
   const [demoBusy, setDemoBusy] = useState<DemoRoleKey | null>(null);
   const showDemoAccounts =
-    !import.meta.env.PROD && import.meta.env.VITE_ENABLE_DEMO_MODE === "true";
+    !import.meta.env.PROD && import.meta.env.VITE_ENABLE_DEMO_MODE !== "false";
 
   async function enterTrial(role: DemoRoleKey) {
     setDemoBusy(role);
     try {
-      const account = await startDemo({ data: { role } });
-      if (account.token) {
-        persistSessionToken(account.token);
-      }
+      const res = await startDemo({ data: { role } });
+      persistSessionToken();
+      await queryClient.cancelQueries();
+      queryClient.clear();
+      await router.invalidate();
       toast.success(`تم الدخول إلى التجربة: ${DEMO_ACCOUNTS[role].label}`);
-      navigate({ to: "/dashboard" });
+      navigate({ to: res.redirectTo, replace: true });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "تعذّر الدخول إلى التجربة.");
     } finally {

@@ -2,6 +2,19 @@ import { and, eq, gt, ilike } from "drizzle-orm";
 import type { DbClient } from "@/server/db/adapter";
 import { institutions, profiles, userRoles, auditLogs, userSessions } from "../../../drizzle/schema";
 
+function isMissingRpcFunction(error: { code?: string; message?: string } | null | undefined, fnName: string): boolean {
+  if (!error) return false;
+  if (error.code === "42883") return true;
+  const msg = String(error.message ?? "");
+  return msg.includes(fnName) && /does not exist/i.test(msg);
+}
+
+function isMissingColumnError(err: any, colName: string): boolean {
+  const code = err?.code || err?.cause?.code;
+  const msg = String(err?.cause?.message || err?.message || "");
+  return (code === "42703" || /column .* does not exist/i.test(msg)) && msg.includes(colName);
+}
+
 export function authRepository(db: DbClient) {
   const drizzleDb = db?.drizzle;
 
@@ -38,7 +51,45 @@ export function authRepository(db: DbClient) {
       const normalized = email.trim().toLowerCase();
       if (drizzleDb) {
         const { data, error } = await db.rpc("auth_lookup_by_email", { _email: normalized });
-        if (error) throw new Error(`Database error querying auth record: ${error.message}`);
+        if (error) {
+          if (isMissingRpcFunction(error, "auth_lookup_by_email")) {
+            try {
+              const [row] = await drizzleDb
+                .select({
+                  id: profiles.id,
+                  email: profiles.email,
+                  first_name: profiles.firstName,
+                  last_name: profiles.lastName,
+                  institution_id: profiles.institutionId,
+                  password_hash: profiles.passwordHash,
+                  totp_enabled: profiles.totpEnabled,
+                })
+                .from(profiles)
+                .where(ilike(profiles.email, normalized))
+                .limit(1);
+              return row ?? null;
+            } catch (fallbackErr: any) {
+              if (isMissingColumnError(fallbackErr, "password_hash")) {
+                const [row] = await drizzleDb
+                  .select({
+                    id: profiles.id,
+                    email: profiles.email,
+                    first_name: profiles.firstName,
+                    last_name: profiles.lastName,
+                    institution_id: profiles.institutionId,
+                    totp_enabled: profiles.totpEnabled,
+                  })
+                  .from(profiles)
+                  .where(ilike(profiles.email, normalized))
+                  .limit(1);
+                return row ? { ...row, password_hash: null } : null;
+              }
+              const causeMsg = fallbackErr?.cause?.message || fallbackErr?.message || String(fallbackErr);
+              throw new Error(`Database error querying auth record (fallback): ${causeMsg}`);
+            }
+          }
+          throw new Error(`Database error querying auth record: ${error.message}`);
+        }
         return data ?? null;
       }
 
@@ -54,7 +105,45 @@ export function authRepository(db: DbClient) {
     async findAuthRecordById(userId: string) {
       if (drizzleDb) {
         const { data, error } = await db.rpc("auth_lookup_by_id", { _user_id: userId });
-        if (error) throw new Error(`Database error querying auth record: ${error.message}`);
+        if (error) {
+          if (isMissingRpcFunction(error, "auth_lookup_by_id")) {
+            try {
+              const [row] = await drizzleDb
+                .select({
+                  id: profiles.id,
+                  email: profiles.email,
+                  first_name: profiles.firstName,
+                  last_name: profiles.lastName,
+                  institution_id: profiles.institutionId,
+                  password_hash: profiles.passwordHash,
+                  totp_enabled: profiles.totpEnabled,
+                })
+                .from(profiles)
+                .where(eq(profiles.id, userId))
+                .limit(1);
+              return row ?? null;
+            } catch (fallbackErr: any) {
+              if (isMissingColumnError(fallbackErr, "password_hash")) {
+                const [row] = await drizzleDb
+                  .select({
+                    id: profiles.id,
+                    email: profiles.email,
+                    first_name: profiles.firstName,
+                    last_name: profiles.lastName,
+                    institution_id: profiles.institutionId,
+                    totp_enabled: profiles.totpEnabled,
+                  })
+                  .from(profiles)
+                  .where(eq(profiles.id, userId))
+                  .limit(1);
+                return row ? { ...row, password_hash: null } : null;
+              }
+              const causeMsg = fallbackErr?.cause?.message || fallbackErr?.message || String(fallbackErr);
+              throw new Error(`Database error querying auth record: ${causeMsg}`);
+            }
+          }
+          throw new Error(`Database error querying auth record: ${error.message}`);
+        }
         return data ?? null;
       }
 
@@ -147,30 +236,78 @@ export function authRepository(db: DbClient) {
       password_hash?: string | null;
     }) {
       if (drizzleDb) {
-        const [created] = await drizzleDb
-          .insert(profiles)
-          .values({
-            ...(row.id ? { id: row.id } : {}),
-            email: row.email.toLowerCase().trim(),
-            firstName: row.first_name,
-            lastName: row.last_name,
-            institutionId: row.institution_id ?? null,
-            totpEnabled: false,
-          })
-          .returning({
-            id: profiles.id,
-            email: profiles.email,
-            first_name: profiles.firstName,
-            last_name: profiles.lastName,
-            institution_id: profiles.institutionId,
-          });
+        let created:
+          | {
+              id: string;
+              email: string;
+              first_name: string;
+              last_name: string;
+              institution_id: string | null;
+            }
+          | undefined;
+        try {
+          const [inserted] = await drizzleDb
+            .insert(profiles)
+            .values({
+              ...(row.id ? { id: row.id } : {}),
+              email: row.email.toLowerCase().trim(),
+              firstName: row.first_name,
+              lastName: row.last_name,
+              institutionId: row.institution_id ?? null,
+              totpEnabled: false,
+            })
+            .returning({
+              id: profiles.id,
+              email: profiles.email,
+              first_name: profiles.firstName,
+              last_name: profiles.lastName,
+              institution_id: profiles.institutionId,
+            });
+          created = inserted;
+        } catch (insertErr: any) {
+          if (isMissingColumnError(insertErr, "password_hash")) {
+            const { data: legacyInserted, error: legacyErr } = await db
+              .from("profiles")
+              .insert({
+                ...(row.id ? { id: row.id } : {}),
+                email: row.email.toLowerCase().trim(),
+                first_name: row.first_name,
+                last_name: row.last_name,
+                institution_id: row.institution_id ?? null,
+                totp_enabled: false,
+              })
+              .select("id, email, first_name, last_name, institution_id")
+              .single();
+            if (legacyErr || !legacyInserted) {
+              throw new Error(`Failed to create profile: ${legacyErr?.message ?? "unknown error"}`);
+            }
+            created = legacyInserted;
+          } else {
+            throw insertErr;
+          }
+        }
         if (!created) throw new Error("Failed to create profile.");
         if (row.password_hash) {
           const { error: pwErr } = await db.rpc("auth_update_password_hash", {
             _user_id: created.id,
             _password_hash: row.password_hash,
           });
-          if (pwErr) throw new Error(`Failed to set profile password: ${pwErr.message}`);
+          if (pwErr) {
+            if (isMissingRpcFunction(pwErr, "auth_update_password_hash")) {
+              try {
+                await drizzleDb
+                  .update(profiles)
+                  .set({ passwordHash: row.password_hash })
+                  .where(eq(profiles.id, created.id));
+              } catch (colErr: any) {
+                if (!isMissingColumnError(colErr, "password_hash")) {
+                  throw colErr;
+                }
+              }
+            } else {
+              throw new Error(`Failed to set profile password: ${pwErr.message}`);
+            }
+          }
         }
         return created;
       }
@@ -197,6 +334,15 @@ export function authRepository(db: DbClient) {
           _user_id: userId,
           _password_hash: passwordHash,
         });
+        if (error && isMissingRpcFunction(error, "auth_update_password_hash")) {
+          const [updated] = await drizzleDb
+            .update(profiles)
+            .set({ passwordHash })
+            .where(eq(profiles.id, userId))
+            .returning({ id: profiles.id });
+          if (!updated?.id) throw new Error("تعذّر تحديث كلمة المرور.");
+          return { id: String(updated.id) };
+        }
         if (error || !data) throw new Error("تعذّر تحديث كلمة المرور.");
         return { id: String(data) };
       }

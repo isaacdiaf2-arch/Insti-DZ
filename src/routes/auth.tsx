@@ -1,5 +1,6 @@
-import { createFileRoute, Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { toast } from "sonner";
 import { persistSessionToken, signOutEverything } from "@/lib/account";
@@ -41,6 +42,8 @@ type Step = "credentials" | "totp";
 
 function AuthPage() {
   const navigate = useNavigate();
+  const router = useRouter();
+  const queryClient = useQueryClient();
   const search = useSearch({ from: "/auth" });
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -65,15 +68,20 @@ function AuthPage() {
     : null;
 
   const showDemoAccounts =
-    !import.meta.env.PROD && import.meta.env.VITE_ENABLE_DEMO_MODE === "true";
+    !import.meta.env.PROD && import.meta.env.VITE_ENABLE_DEMO_MODE !== "false";
 
   const rawRedirect = search.redirect;
   const destination =
     rawRedirect && rawRedirect.startsWith("/") && !rawRedirect.startsWith("//")
       ? rawRedirect
       : "/dashboard";
+  async function resetClientAuthCache() {
+    await queryClient.cancelQueries();
+    queryClient.clear();
+    await router.invalidate();
+  }
   function goToDestination() {
-    navigate({ to: destination });
+    navigate({ to: destination, replace: true });
   }
 
   async function handleDemo(role: DemoRoleKey) {
@@ -81,11 +89,10 @@ function AuthPage() {
     setDemoBusy(role);
     try {
       const res = await startDemo({ data: { role } });
-      if (res.token) {
-        persistSessionToken(res.token);
-      }
+      persistSessionToken();
+      await resetClientAuthCache();
       toast.success(`تم الدخول بحساب تجريبي: ${DEMO_ACCOUNTS[role].label}`);
-      navigate({ to: "/dashboard" });
+      navigate({ to: res.redirectTo, replace: true });
     } catch (err) {
       const message = err instanceof Error ? err.message : "تعذّر فتح الحساب التجريبي.";
       setError(message);
@@ -127,6 +134,7 @@ function AuthPage() {
       }
       if (result?.token) {
         persistSessionToken(result.token);
+        await resetClientAuthCache();
         setLoading(false);
         goToDestination();
         return;
@@ -161,6 +169,7 @@ function AuthPage() {
       });
       if (result?.token) {
         persistSessionToken(result.token);
+        await resetClientAuthCache();
         goToDestination();
       } else {
         setError("تعذّر إتمام التحقق بخطوتين.");
@@ -177,6 +186,7 @@ function AuthPage() {
 
   async function handleSignOutAndBack() {
     await signOutEverything();
+    await resetClientAuthCache();
     setChallengeToken(null);
     setStep("credentials");
     setTotpCode("");

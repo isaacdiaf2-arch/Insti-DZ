@@ -22,7 +22,8 @@ import { resolveChangeRequestScope, resolveInvoiceListScope } from "../../lib/go
 import { mapPaymentDecisionToStatus } from "../../lib/payment.functions";
 import { countFailedLoginAttemptsSafe } from "../../lib/rate-limit.functions";
 import { countRecentInboundSafe } from "../../lib/inbound.functions";
-import { generateTotpForStep, base32Decode, verifyTotpOrBackupCode } from "../../lib/totp.functions";
+import { generateTotpForStep, base32Decode } from "../../lib/totp.functions";
+import { verifyTotpOrBackupCode } from "../../lib/totp.server";
 import { requirePlatformAdmin } from "../../lib/contracts.server";
 import { assertSameOriginRequest } from "../../integrations/supabase/auth-middleware";
 import { ALLOWED_STORAGE_BUCKETS, assertStorageBucketAccess } from "../../lib/storage.functions";

@@ -20,12 +20,29 @@ const BCRYPT_COST = 12;
 const MIN_SECRET_LENGTH = 32;
 const ENC_PREFIX = "enc:v1:";
 
+const DEV_AUTH_SECRET_SYMBOL = Symbol.for("sdz:dev-ephemeral-auth-secret");
+
 /**
  * Returns the cryptographic HMAC secret from environment variables.
- * Fails loudly when missing or shorter than 32 characters — never uses a hardcoded fallback.
+ * Fails loudly in production/test when missing or shorter than 32 characters — never uses a hardcoded fallback.
+ * In interactive local development (`NODE_ENV === "development"` outside Vitest) when completely unset,
+ * generates a per-process ephemeral secret via `crypto.randomBytes(32)`.
  */
 export function getAuthSecret(): string {
   const secret = process.env.AUTH_SECRET?.trim() || process.env.JWT_SECRET?.trim() || "";
+  if (!secret) {
+    const isTest =
+      process.env.VITEST === "true" ||
+      Boolean(process.env.VITEST_POOL_ID) ||
+      process.env.NODE_ENV === "test";
+    if (!isTest && process.env.NODE_ENV === "development") {
+      const g = globalThis as Record<symbol, string | undefined>;
+      if (!g[DEV_AUTH_SECRET_SYMBOL]) {
+        g[DEV_AUTH_SECRET_SYMBOL] = randomBytes(32).toString("hex");
+      }
+      return g[DEV_AUTH_SECRET_SYMBOL]!;
+    }
+  }
   if (!secret || secret.length < MIN_SECRET_LENGTH) {
     throw new Error(
       `[Auth] AUTH_SECRET environment variable is required and must be at least ${MIN_SECRET_LENGTH} characters.`,

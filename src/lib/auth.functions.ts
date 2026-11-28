@@ -248,7 +248,7 @@ export const completeTotpLogin = createServerFn({ method: "POST" })
     const { getServiceDb } = await import("@/server/db/adapter");
     const { getAuthSecret, verifyTotpChallengeToken } = await import("@/server/auth/crypto");
     const { authService } = await import("@/server/auth/auth.service");
-    const { verifyTotpOrBackupCode } = await import("@/lib/totp.functions");
+    const { verifyTotpOrBackupCode } = await import("@/lib/totp.server");
     const {
       countFailedLoginAttemptsSafe,
       LOGIN_LOCKOUT_MINUTES,
@@ -292,19 +292,42 @@ export const completeTotpLogin = createServerFn({ method: "POST" })
     return session;
   });
 
-export const logoutSession = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
-    const { getServiceDb } = await import("@/server/db/adapter");
-    const { authService } = await import("@/server/auth/auth.service");
-    const { clearServerSessionCookie } = await import("@/lib/auth-session.server");
-    const db = await getServiceDb();
-    if (context.sessionId) {
-      await authService(db).revokeSession(context.sessionId, context.userId);
+export const logoutSession = createServerFn({ method: "POST" }).handler(async () => {
+  const { getCookie, getRequest } = await import("@tanstack/react-start/server");
+  const { assertSameOriginRequest, extractSessionTokenFromRequest } = await import(
+    "@/integrations/supabase/auth-middleware"
+  );
+  const { clearServerSessionCookie } = await import("@/lib/auth-session.server");
+
+  const request = getRequest();
+  if (request?.headers) {
+    assertSameOriginRequest(request);
+  }
+
+  try {
+    const token = request ? extractSessionTokenFromRequest(request, getCookie) : null;
+    if (token) {
+      const [{ getAuthSecret, verifySessionToken }, { getServiceDb }, { authService }] =
+        await Promise.all([
+          import("@/server/auth/crypto"),
+          import("@/server/db/adapter"),
+          import("@/server/auth/auth.service"),
+        ]);
+      const check = verifySessionToken(token, getAuthSecret());
+      if (check.valid && check.payload?.sessionId) {
+        const userId = String(check.payload.userId || check.payload.sub || "");
+        const db = await getServiceDb();
+        await authService(db).revokeSession(String(check.payload.sessionId), userId || undefined);
+      }
     }
+  } catch {
+    // Always proceed to clear the HttpOnly session cookie even if token/session/DB cleanup fails
+  } finally {
     clearServerSessionCookie();
-    return { ok: true as const };
-  });
+  }
+
+  return { ok: true as const };
+});
 
 export const logoutAllSessions = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])

@@ -73,7 +73,7 @@ export async function generateTotpForStep(secret: Uint8Array, timeStep: number):
   return String(binary % 1_000_000).padStart(6, "0");
 }
 
-async function matchesTotpWindow(secretBase32: string, code: string, nowSec = Math.floor(Date.now() / 1000)): Promise<boolean> {
+export async function matchesTotpWindow(secretBase32: string, code: string, nowSec = Math.floor(Date.now() / 1000)): Promise<boolean> {
   if (!/^\d{6}$/.test(code)) return false;
   const secret = base32Decode(secretBase32);
   if (secret.length === 0) return false;
@@ -93,73 +93,6 @@ function generateBackupCodes(): string[] {
     codes.push(hex);
   }
   return codes;
-}
-
-/**
- * Verifies a 6-digit TOTP code OR a single-use backup code during 2FA login.
- * Decrypts AES-256-GCM stored secrets and removes any consumed backup code from DB.
- */
-export async function verifyTotpOrBackupCode(
-  db: any,
-  userId: string,
-  submittedCode: string,
-  authSecret?: string,
-): Promise<{ required: boolean; verified: boolean }> {
-  const { decryptSensitiveValue, getAuthSecret, hashBackupCode } = await import(
-    "@/server/auth/crypto"
-  );
-  const resolvedSecret = authSecret ?? getAuthSecret();
-
-  const { data: profile, error } = db?.drizzle
-    ? await db.rpc("auth_get_totp_record", { _user_id: userId })
-    : await db
-        .from("profiles")
-        .select("totp_secret, totp_enabled, totp_backup_codes")
-        .eq("id", userId)
-        .maybeSingle();
-
-  if (error) {
-    throw new Error("تعذر التحقق من إعدادات المصادقة الثنائية.");
-  }
-
-  if (!profile?.totp_enabled || !profile?.totp_secret) {
-    return { required: false, verified: true };
-  }
-
-  const normalizedCode = submittedCode.trim().toLowerCase();
-  const decryptedBase32 = decryptSensitiveValue(profile.totp_secret, resolvedSecret);
-
-  if (await matchesTotpWindow(decryptedBase32, normalizedCode)) {
-    return { required: true, verified: true };
-  }
-
-  // Fallback check against single-use backup codes (stored hashed, or legacy plaintext)
-  const storedCodes: string[] = Array.isArray(profile.totp_backup_codes)
-    ? profile.totp_backup_codes
-    : [];
-  if (storedCodes.length > 0 && normalizedCode.length >= 6) {
-    const candidateHash = hashBackupCode(normalizedCode, resolvedSecret);
-    const matchIndex = storedCodes.findIndex(
-      (entry) => entry === candidateHash || entry === normalizedCode,
-    );
-    if (matchIndex !== -1) {
-      const remaining = storedCodes.filter((_, idx) => idx !== matchIndex);
-      if (db?.drizzle) {
-        await db.rpc("auth_update_totp_backup_codes", {
-          _user_id: userId,
-          _backup_codes: remaining,
-        });
-      } else {
-        await db
-          .from("profiles")
-          .update({ totp_backup_codes: remaining })
-          .eq("id", userId);
-      }
-      return { required: true, verified: true };
-    }
-  }
-
-  return { required: true, verified: false };
 }
 
 async function requirePlatformAdmin(context: { supabase: any; userId: string }) {
@@ -288,7 +221,10 @@ export const verifyTotp = createServerFn({ method: "POST" })
     z.object({ code: z.string().trim().min(6).max(16) }).parse(data),
   )
   .handler(async ({ data, context }) => {
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const [{ supabaseAdmin }, { verifyTotpOrBackupCode }] = await Promise.all([
+      import("@/integrations/supabase/client.server"),
+      import("@/lib/totp.server"),
+    ]);
     return verifyTotpOrBackupCode(supabaseAdmin, context.userId, data.code);
   });
 
@@ -311,7 +247,10 @@ export const disableTotp = createServerFn({ method: "POST" })
     z.object({ code: z.string().trim().min(6).max(16) }).parse(data),
   )
   .handler(async ({ data, context }) => {
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const [{ supabaseAdmin }, { verifyTotpOrBackupCode }] = await Promise.all([
+      import("@/integrations/supabase/client.server"),
+      import("@/lib/totp.server"),
+    ]);
     const check = await verifyTotpOrBackupCode(supabaseAdmin, context.userId, data.code);
     if (!check.required) throw new Error("2FA غير مفعّل.");
     if (!check.verified) throw new Error("رمز التحقق غير صحيح.");

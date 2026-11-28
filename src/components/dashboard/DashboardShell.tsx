@@ -1,4 +1,4 @@
-import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import {
@@ -56,11 +56,13 @@ export function DashboardShell({
   children: React.ReactNode;
 }) {
   const navigate = useNavigate();
+  const router = useRouter();
   const queryClient = useQueryClient();
   const isLoading = useRouterState({ select: (s) => s.status === "pending" });
   const { dark, toggle } = useDarkMode();
   const [open, setOpen] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
 
   const account = useAccount();
   const me = {
@@ -71,10 +73,17 @@ export function DashboardShell({
   };
 
   async function handleSignOut() {
-    await queryClient.cancelQueries();
-    queryClient.clear();
-    await signOutEverything();
-    navigate({ to: "/auth", replace: true });
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      await queryClient.cancelQueries();
+      await signOutEverything();
+      queryClient.clear();
+      await router.invalidate();
+      navigate({ to: "/auth", replace: true });
+    } finally {
+      setSigningOut(false);
+    }
   }
 
 
@@ -259,9 +268,9 @@ export function DashboardShell({
                 </span>
               </div>
 
-              <Button variant="outline" size="sm" onClick={handleSignOut}>
+              <Button variant="outline" size="sm" disabled={signingOut} onClick={handleSignOut}>
                 <LogOut className="ms-1 h-4 w-4" />
-                خروج
+                {signingOut ? "جارٍ الخروج…" : "خروج"}
               </Button>
             </div>
           </header>

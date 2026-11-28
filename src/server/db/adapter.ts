@@ -1291,11 +1291,11 @@ export async function withRlsDbClient<T>(
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) {
     throw new Error("[RLS] Invalid authenticated user UUID.");
   }
-  const sqlClient = getPostgresSql(connectionString);
-  return sqlClient.begin(async (txSql: any) => {
-    await txSql`SELECT set_config('app.current_user_id', ${userId}, true)`;
-    const txDrizzle = drizzle(txSql, { schema }) as unknown as DrizzleDb;
-    const txClient = createPostgresDbClient(txDrizzle, txSql, true);
+  const rootDrizzle = getDrizzleDb(connectionString);
+  return rootDrizzle.transaction(async (txDrizzle) => {
+    const txSql = (txDrizzle as any)?.session?.client ?? getPostgresSql(connectionString);
+    await txDrizzle.execute(drizzleSql`SELECT set_config('app.current_user_id', ${userId}, true)`);
+    const txClient = createPostgresDbClient(txDrizzle as unknown as DrizzleDb, txSql, true);
     return rlsDbStorage.run(txClient, () => fn(txClient));
-  }) as Promise<T>;
+  });
 }

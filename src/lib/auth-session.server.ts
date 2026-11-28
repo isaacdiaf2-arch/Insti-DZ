@@ -1,13 +1,50 @@
 import { deleteCookie, getRequest, setCookie } from "@tanstack/react-start/server";
 import { SESSION_COOKIE_NAME, SESSION_TTL_SECONDS } from "@/lib/auth.shared";
 
+export function isHttpsRequest(req?: Request): boolean {
+  try {
+    const request = req ?? getRequest();
+    const forwardedProto = request?.headers
+      ?.get("x-forwarded-proto")
+      ?.split(",")[0]
+      ?.trim()
+      ?.toLowerCase();
+    if (forwardedProto === "https") return true;
+    if (forwardedProto === "http") return false;
+    const origin = request?.headers?.get("origin")?.toLowerCase();
+    if (origin?.startsWith("https://")) return true;
+    const referer = request?.headers?.get("referer")?.toLowerCase();
+    if (referer?.startsWith("https://")) return true;
+    if (request?.url?.toLowerCase().startsWith("https://")) return true;
+  } catch {
+    // Non-HTTP unit test execution context
+  }
+  return process.env.NODE_ENV === "production";
+}
+
+export function getSessionCookieOptions(req?: Request) {
+  const isHttps = isHttpsRequest(req);
+  if (isHttps) {
+    return {
+      httpOnly: true,
+      sameSite: "none" as const,
+      secure: true,
+      partitioned: true,
+      path: "/",
+    };
+  }
+  return {
+    httpOnly: true,
+    sameSite: "lax" as const,
+    secure: false,
+    path: "/",
+  };
+}
+
 export function applyServerSessionCookie(token: string) {
   try {
     setCookie(SESSION_COOKIE_NAME, token, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      path: "/",
+      ...getSessionCookieOptions(),
       maxAge: SESSION_TTL_SECONDS,
     });
   } catch {
@@ -17,7 +54,12 @@ export function applyServerSessionCookie(token: string) {
 
 export function clearServerSessionCookie() {
   try {
-    deleteCookie(SESSION_COOKIE_NAME, { path: "/" });
+    const opts = getSessionCookieOptions();
+    setCookie(SESSION_COOKIE_NAME, "", {
+      ...opts,
+      maxAge: 0,
+    });
+    deleteCookie(SESSION_COOKIE_NAME, opts);
   } catch {
     // Non-HTTP unit test execution context
   }

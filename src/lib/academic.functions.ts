@@ -406,6 +406,12 @@ export const createAnnouncement = createServerFn({ method: "POST" })
 export const getInstitutionDashboardData = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
+    const isInstitutionAdmin = context.claims.roles.includes("institution_admin");
+    const isPlatformAdmin = context.claims.roles.includes("platform_admin");
+    if (!isInstitutionAdmin && !isPlatformAdmin) {
+      throw new Error("غير مسموح: لوحة الإدارة مخصصة لمدير المؤسسة فقط.");
+    }
+
     const { getServiceDb } = await import("@/server/db/adapter");
     const db = await getServiceDb();
 
