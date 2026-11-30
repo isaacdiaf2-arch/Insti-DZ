@@ -4,9 +4,16 @@ import { z } from "zod";
 export const MAX_LOGIN_ATTEMPTS = 5;
 export const LOGIN_LOCKOUT_MINUTES = 1;
 
+function isMissingRpcError(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  if (err.code === "42883") return true;
+  return /does not exist/i.test(String(err.message ?? ""));
+}
+
 /**
- * Queries failed login count strictly via SECURITY DEFINER SQL function `count_recent_failed_logins`.
- * Never falls back to direct table queries (even on 42883) and never fails silently to `0`.
+ * Queries failed login count via SECURITY DEFINER SQL function `count_recent_failed_logins`,
+ * with a server-only Drizzle fallback when `42883` indicates the helper RPC has not been installed.
+ * Never falls back to `db.from()` and never fails silently to `0`.
  */
 export async function countFailedLoginAttemptsSafe(
   db: any,
@@ -20,6 +27,24 @@ export async function countFailedLoginAttemptsSafe(
 
   if (!rpcError && typeof rpcCount === "number" && Number.isFinite(rpcCount)) {
     return rpcCount;
+  }
+
+  if (isMissingRpcError(rpcError) && db?.drizzle) {
+    const [{ and, eq, gte, sql }, { loginAttempts }] = await Promise.all([
+      import("drizzle-orm"),
+      import("../../drizzle/schema"),
+    ]);
+    const rows = await db.drizzle
+      .select({ count: sql<number>`count(*)::int` })
+      .from(loginAttempts)
+      .where(
+        and(
+          eq(loginAttempts.identifier, identifier.trim().toLowerCase()),
+          eq(loginAttempts.success, false),
+          gte(loginAttempts.createdAt, new Date(since)),
+        ),
+      );
+    return Number(rows?.[0]?.count ?? 0);
   }
 
   console.error("[RateLimit] count_recent_failed_logins RPC failed:", rpcError?.message ?? "invalid response");

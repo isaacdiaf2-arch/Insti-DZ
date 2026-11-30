@@ -892,7 +892,7 @@ describe("Part 1 Security & Auth Hardening Suite", () => {
       ).not.toThrow();
     });
 
-    it("requires ACTIVITY_LOG_PIN, fails closed in prod for demo mode, and defines dedicated invoice_status enum", () => {
+    it("requires ACTIVITY_LOG_PIN, respects ENABLE_DEMO_MODE=false in prod, and defines dedicated invoice_status enum", () => {
       const prevPin = process.env.ACTIVITY_LOG_PIN;
       const prevNodeEnv = process.env.NODE_ENV;
       const prevDemo = process.env.ENABLE_DEMO_MODE;
@@ -903,8 +903,10 @@ describe("Part 1 Security & Auth Hardening Suite", () => {
         expect(assertActivityLogPinConfigured()).toBe("987654");
 
         process.env.NODE_ENV = "production";
-        process.env.ENABLE_DEMO_MODE = "true";
+        process.env.ENABLE_DEMO_MODE = "false";
         expect(isDemoModeAllowed()).toBe(false);
+        process.env.ENABLE_DEMO_MODE = "true";
+        expect(isDemoModeAllowed()).toBe(true);
       } finally {
         if (prevPin !== undefined) process.env.ACTIVITY_LOG_PIN = prevPin;
         else delete process.env.ACTIVITY_LOG_PIN;

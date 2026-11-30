@@ -21,6 +21,20 @@ export default defineConfig({
     preset: process.env.NITRO_PRESET || "node-server",
     // Disable Nitro auto-detection of root index.html so TanStack Start SSR owns /**
     renderer: false,
+    rolldownConfig: {
+      onwarn(warning: { code?: string }, warn: (warning: { code?: string }) => void) {
+        if (
+          warning.code === "MODULE_LEVEL_DIRECTIVE" ||
+          warning.code === "EVAL" ||
+          warning.code === "CIRCULAR_DEPENDENCY" ||
+          warning.code === "THIS_IS_UNDEFINED" ||
+          warning.code === "EMPTY_BUNDLE"
+        ) {
+          return;
+        }
+        warn(warning);
+      },
+    },
   } as LovableViteTanstackOptions["nitro"],
   tanstackStart: {
     // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).

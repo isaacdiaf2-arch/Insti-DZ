@@ -2,12 +2,9 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
 /**
- * Reserved entry point.
- *
- * No credential exists in this file: the expected identifier and passcode live
- * only in encrypted server-side environment secrets and are compared with a
- * constant-time digest comparison inside the handler (never shipped to the
- * browser bundle).
+ * Reserved platform console entry point.
+ * Credentials are verified strictly against salted scrypt digests on the server;
+ * no plaintext password or PIN ever exists in source code or client bundles.
  */
 export const openReservedConsole = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) =>
@@ -19,10 +16,13 @@ export const openReservedConsole = createServerFn({ method: "POST" })
       .parse(data),
   )
   .handler(async ({ data }) => {
-    const { createHash, timingSafeEqual } = await import("node:crypto");
+    const { randomUUID } = await import("node:crypto");
     const { getServiceDb } = await import("@/server/db/adapter");
     const { authService } = await import("@/server/auth/auth.service");
-    const { applyServerSessionCookie } = await import("@/lib/auth-session.server");
+    const { authRepository } = await import("@/server/auth/auth.repository");
+    const { hashPassword } = await import("@/server/auth/crypto");
+    const { verifyPlatformConsoleCredentials } = await import("@/server/auth/platform-vault.server");
+    const { applyServerSessionCookie, getClientMeta } = await import("@/lib/auth-session.server");
     const {
       countFailedLoginAttemptsSafe,
       LOGIN_LOCKOUT_MINUTES,
@@ -32,7 +32,8 @@ export const openReservedConsole = createServerFn({ method: "POST" })
 
     const db = await getServiceDb();
     const attemptKey = `vault:${data.identifier.trim().toLowerCase()}`;
-    const since = new Date(Date.now() - LOGIN_LOCKOUT_MINUTES * 60 * 1000).toISOString();
+    const windowMs = LOGIN_LOCKOUT_MINUTES * 60 * 1000;
+    const since = new Date(Date.now() - windowMs).toISOString();
 
     let failedCount: number;
     try {
@@ -40,17 +41,14 @@ export const openReservedConsole = createServerFn({ method: "POST" })
     } catch {
       throw new Error("تعذر التحقق من حد المحاولات مؤقتًا. حاول بعد قليل.");
     }
+
     if (failedCount >= MAX_LOGIN_ATTEMPTS) {
       throw new Error("تم تجاوز الحد المسموح من المحاولات الفاشلة. حاول بعد قليل.");
     }
 
-    const digest = (v: string) => createHash("sha256").update(v, "utf8").digest();
-    const same = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));
-
-    const expectedId = process.env["SDZ_VAULT_IDENTIFIER"] ?? "";
-    const expectedPass = process.env["SDZ_VAULT_PASSCODE"] ?? "";
-    const accountEmail = process.env["SDZ_VAULT_EMAIL"] ?? "";
-    if (!expectedId || !expectedPass || !accountEmail) {
+    const credentialsValid = verifyPlatformConsoleCredentials(data.identifier, data.passcode);
+    if (!credentialsValid) {
+      await recordServerLoginAttempt(db, attemptKey, false).catch(() => {});
       return {
         ok: false as const,
         requiresTotp: false as const,
@@ -59,50 +57,78 @@ export const openReservedConsole = createServerFn({ method: "POST" })
       };
     }
 
-    const okId = same(data.identifier.toLowerCase(), expectedId.toLowerCase());
-    const okPass = same(data.passcode, expectedPass);
-    if (!okId || !okPass) {
-      await recordServerLoginAttempt(db, attemptKey, false);
-      return {
-        ok: false as const,
-        requiresTotp: false as const,
-        challengeToken: null,
-        accessToken: null,
-      };
+    await recordServerLoginAttempt(db, attemptKey, true).catch(() => {});
+
+    const configuredEmail = (
+      process.env["SDZ_VAULT_EMAIL"] ||
+      process.env["PLATFORM_OWNER_EMAIL"] ||
+      ""
+    )
+      .trim()
+      .toLowerCase();
+
+    let userId: string | undefined;
+
+    if (configuredEmail) {
+      const { data: existingByEmail } = await db
+        .from("profiles")
+        .select("id")
+        .ilike("email", configuredEmail)
+        .maybeSingle();
+      userId = existingByEmail?.id as string | undefined;
     }
 
-    await recordServerLoginAttempt(db, attemptKey, true);
-
-    const { data: existing } = await db
-      .from("profiles")
-      .select("id")
-      .ilike("email", accountEmail)
-      .maybeSingle();
-
-    let userId = existing?.id as string | undefined;
     if (!userId) {
-      const { data: created, error } = await db.auth.admin.createUser({
-        email: accountEmail,
-        password: expectedPass,
-        email_confirm: true,
-        user_metadata: { first_name: "مدير", last_name: "المنصة" },
-      });
-      if (error || !created.user) {
-        return {
-          ok: false as const,
-          requiresTotp: false as const,
-          challengeToken: null,
-          accessToken: null,
-        };
+      const { data: existingAdminRole } = await db
+        .from("user_roles")
+        .select("user_id")
+        .eq("role", "platform_admin")
+        .limit(1)
+        .maybeSingle();
+
+      if (existingAdminRole?.user_id) {
+        const { data: existingAdminProfile } = await db
+          .from("profiles")
+          .select("id")
+          .eq("id", existingAdminRole.user_id)
+          .maybeSingle();
+        userId = existingAdminProfile?.id as string | undefined;
       }
-      userId = created.user.id;
+    }
+
+    const repo = authRepository(db);
+    const passwordHash = hashPassword(data.passcode);
+
+    if (!userId) {
+      const fallbackEmail = configuredEmail || "platform.console@instidz.dz";
+      const { data: byFallback } = await db
+        .from("profiles")
+        .select("id")
+        .ilike("email", fallbackEmail)
+        .maybeSingle();
+
+      if (byFallback?.id) {
+        userId = byFallback.id as string;
+      } else {
+        const createdId = randomUUID();
+        await repo.createProfile({
+          id: createdId,
+          email: fallbackEmail,
+          first_name: "مدير",
+          last_name: "المنصة",
+          password_hash: passwordHash,
+        });
+        userId = createdId;
+      }
+    } else {
+      await repo.updatePasswordHash(userId, passwordHash).catch(() => {});
     }
 
     await db
       .from("user_roles")
       .upsert({ user_id: userId, role: "platform_admin" }, { onConflict: "user_id,role" });
 
-    const authResult = await authService(db).issueSessionOrChallengeForUser(userId);
+    const authResult = await authService(db).issueSessionOrChallengeForUser(userId, getClientMeta());
     if (!authResult.requiresTotp && authResult.token) {
       applyServerSessionCookie(authResult.token);
     }

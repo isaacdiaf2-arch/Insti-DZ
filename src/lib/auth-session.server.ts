@@ -13,9 +13,13 @@ export function isHttpsRequest(req?: Request): boolean {
     if (forwardedProto === "http") return false;
     const origin = request?.headers?.get("origin")?.toLowerCase();
     if (origin?.startsWith("https://")) return true;
+    if (origin?.startsWith("http://")) return false;
     const referer = request?.headers?.get("referer")?.toLowerCase();
     if (referer?.startsWith("https://")) return true;
-    if (request?.url?.toLowerCase().startsWith("https://")) return true;
+    if (referer?.startsWith("http://")) return false;
+    const reqUrl = request?.url?.toLowerCase();
+    if (reqUrl?.startsWith("https://")) return true;
+    if (reqUrl?.startsWith("http://")) return false;
   } catch {
     // Non-HTTP unit test execution context
   }

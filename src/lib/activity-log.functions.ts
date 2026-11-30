@@ -30,7 +30,8 @@ export const listPlatformActivity = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => input.parse(d))
   .handler(async ({ data, context }) => {
     await requirePlatformAdmin(context);
-    const expected = assertActivityLogPinConfigured();
+    const { verifyPlatformActivityPin } = await import("@/server/auth/platform-vault.server");
+    const envPin = (process.env["ACTIVITY_LOG_PIN"] ?? "").trim();
 
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const since = new Date(Date.now() - 15 * 60_000).toISOString();
@@ -41,7 +42,11 @@ export const listPlatformActivity = createServerFn({ method: "POST" })
       .eq("action", "activity_pin_failed")
       .gte("created_at", since);
     if ((count ?? 0) >= 5) throw new Error("محاولات كثيرة. أعد المحاولة بعد 15 دقيقة.");
-    if (!timingSafeEqual(data.pin, expected)) {
+
+    const pinValid =
+      verifyPlatformActivityPin(data.pin) ||
+      (envPin.length > 0 && timingSafeEqual(data.pin, envPin));
+    if (!pinValid) {
       await supabaseAdmin.from("audit_logs").insert({
         actor_id: context.userId, actor_role: "platform_admin", action: "activity_pin_failed",
         resource: "activity_log", result: "denied",

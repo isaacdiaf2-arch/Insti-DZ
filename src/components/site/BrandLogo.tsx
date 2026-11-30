@@ -1,5 +1,6 @@
-import { Link, useNavigate } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { Link, useNavigate, useRouter } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { toast } from "sonner";
 import { useServerFn } from "@tanstack/react-start";
 import { openReservedConsole } from "@/lib/vault.functions";
@@ -16,16 +17,19 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
+let logoClickCount = 0;
+let logoClickTimer: ReturnType<typeof setTimeout> | null = null;
+
 export function BrandLogo(_props?: {
   size?: "sm" | "md";
   subtitle?: boolean;
 }) {
   const navigate = useNavigate();
+  const router = useRouter();
+  const queryClient = useQueryClient();
   const openConsole = useServerFn(openReservedConsole);
   const completeTotp = useServerFn(completeTotpLogin);
 
-  const clicks = useRef(0);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [open, setOpen] = useState(false);
   const [identifier, setIdentifier] = useState("");
   const [passcode, setPasscode] = useState("");
@@ -33,19 +37,26 @@ export function BrandLogo(_props?: {
   const [totpCode, setTotpCode] = useState("");
   const [busy, setBusy] = useState(false);
 
-  function registerClick() {
-    clicks.current += 1;
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      clicks.current = 0;
-    }, 700);
-    if (clicks.current >= 3) {
-      clicks.current = 0;
-      if (timer.current) clearTimeout(timer.current);
+  function registerClick(e: React.MouseEvent<HTMLAnchorElement>) {
+    logoClickCount += 1;
+    if (logoClickTimer) clearTimeout(logoClickTimer);
+    logoClickTimer = setTimeout(() => {
+      logoClickCount = 0;
+    }, 1200);
+    if (logoClickCount >= 3) {
+      e.preventDefault();
+      logoClickCount = 0;
+      if (logoClickTimer) clearTimeout(logoClickTimer);
       setChallengeToken(null);
       setTotpCode("");
       setOpen(true);
     }
+  }
+
+  async function resetClientAuthCache() {
+    await queryClient.cancelQueries();
+    queryClient.clear();
+    await router.invalidate();
   }
 
   async function submit(e: React.FormEvent) {
@@ -57,13 +68,14 @@ export function BrandLogo(_props?: {
           data: { challengeToken, code: totpCode.trim() },
         });
         persistSessionToken(verified.token);
+        await resetClientAuthCache();
         setOpen(false);
         setIdentifier("");
         setPasscode("");
         setChallengeToken(null);
         setTotpCode("");
         toast.success("مرحبًا بك في لوحة تحكم مدير المنصة.");
-        navigate({ to: "/admin" });
+        navigate({ to: "/admin", replace: true });
         return;
       }
 
@@ -79,11 +91,12 @@ export function BrandLogo(_props?: {
       }
 
       persistSessionToken(result.accessToken);
+      await resetClientAuthCache();
       setOpen(false);
       setIdentifier("");
       setPasscode("");
       toast.success("مرحبًا بك في لوحة تحكم مدير المنصة.");
-      navigate({ to: "/admin" });
+      navigate({ to: "/admin", replace: true });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "تعذّر الدخول.");
     } finally {
@@ -132,10 +145,11 @@ export function BrandLogo(_props?: {
             {!challengeToken ? (
               <>
                 <div className="grid gap-2">
-                  <Label htmlFor="unlock-identifier">معرّف الدخول</Label>
+                  <Label htmlFor="unlock-identifier">رمز PIN</Label>
                   <Input
                     id="unlock-identifier"
-                    type="text"
+                    type="password"
+                    inputMode="numeric"
                     autoComplete="off"
                     dir="ltr"
                     autoFocus
@@ -149,6 +163,8 @@ export function BrandLogo(_props?: {
                   <Input
                     id="unlock-password"
                     type="password"
+                    autoComplete="off"
+                    dir="ltr"
                     required
                     value={passcode}
                     onChange={(e) => setPasscode(e.target.value)}

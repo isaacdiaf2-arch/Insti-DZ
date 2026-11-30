@@ -67,8 +67,7 @@ function AuthPage() {
       : "تم إيقاف مؤسستك. تواصل مع إدارة المنصة لإعادة التفعيل."
     : null;
 
-  const showDemoAccounts =
-    !import.meta.env.PROD && import.meta.env.VITE_ENABLE_DEMO_MODE !== "false";
+  const showDemoAccounts = import.meta.env.VITE_ENABLE_DEMO_MODE !== "false";
 
   const rawRedirect = search.redirect;
   const destination =
@@ -341,7 +340,7 @@ function AuthPage() {
           </div>
         </section>
 
-        {/* Left Card: Demo Accounts Card (development-only opt-in) */}
+        {/* Left Card: Demo Accounts Card (isolated demo institution) */}
         {showDemoAccounts && (
           <section className="flex flex-1 basis-[420px] min-w-0 max-w-[480px] flex-col gap-5 rounded-[28px] border border-[#CFE3D9] bg-[#E4F1EB] p-7 sm:p-8">
             <div className="flex flex-col gap-1.5">

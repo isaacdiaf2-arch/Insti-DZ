@@ -3,14 +3,13 @@ import { z } from "zod";
 import { DEMO_ACCOUNTS, DEMO_ROLE_HOME, type DemoRoleKey } from "./demo.shared";
 
 export function isDemoModeAllowed(): boolean {
-  if (process.env.NODE_ENV === "production") return false;
   return process.env.ENABLE_DEMO_MODE !== "false";
 }
 
 /**
  * Provisions (idempotently) the isolated demo institution and its three role accounts,
  * then authenticates the requested role through the real authService + session store
- * and sets the HttpOnly session cookie. Strictly disabled in production.
+ * and sets the HttpOnly session cookie. Can be disabled via ENABLE_DEMO_MODE=false.
  */
 export const startDemoSession = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) =>

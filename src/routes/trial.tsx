@@ -46,8 +46,7 @@ function TrialPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [demoBusy, setDemoBusy] = useState<DemoRoleKey | null>(null);
-  const showDemoAccounts =
-    !import.meta.env.PROD && import.meta.env.VITE_ENABLE_DEMO_MODE !== "false";
+  const showDemoAccounts = import.meta.env.VITE_ENABLE_DEMO_MODE !== "false";
 
   async function enterTrial(role: DemoRoleKey) {
     setDemoBusy(role);

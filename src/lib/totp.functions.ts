@@ -140,7 +140,7 @@ export const enrollTotp = createServerFn({ method: "POST" })
     const issuer = encodeURIComponent("Insti DZ");
     const uri = `otpauth://totp/${label}?secret=${secret}&issuer=${issuer}&digits=6&period=30`;
 
-    const { error } = (supabaseAdmin as any)?.drizzle
+    let { error } = (supabaseAdmin as any)?.drizzle
       ? await (supabaseAdmin as any).rpc("auth_set_totp_secret", {
           _user_id: context.userId,
           _totp_secret: encryptedSecret,
@@ -149,6 +149,12 @@ export const enrollTotp = createServerFn({ method: "POST" })
           .from("profiles")
           .update({ totp_secret: encryptedSecret, totp_enabled: false })
           .eq("id", context.userId);
+    if (error && (error.code === "42883" || /does not exist/i.test(String(error.message ?? "")))) {
+      ({ error } = await supabaseAdmin
+        .from("profiles")
+        .update({ totp_secret: encryptedSecret, totp_enabled: false })
+        .eq("id", context.userId));
+    }
     if (error) throw new Error(error.message);
 
     return { secret, uri };
@@ -169,13 +175,22 @@ export const confirmTotpEnrollment = createServerFn({ method: "POST" })
       ]);
     const authSecret = getAuthSecret();
 
-    const { data: profile } = (supabaseAdmin as any)?.drizzle
+    let { data: profile, error: recErr } = (supabaseAdmin as any)?.drizzle
       ? await (supabaseAdmin as any).rpc("auth_get_totp_record", { _user_id: context.userId })
       : await supabaseAdmin
           .from("profiles")
           .select("totp_secret, totp_enabled")
           .eq("id", context.userId)
           .maybeSingle();
+
+    if (recErr && (recErr.code === "42883" || /does not exist/i.test(String(recErr.message ?? "")))) {
+      ({ data: profile, error: recErr } = await supabaseAdmin
+        .from("profiles")
+        .select("totp_secret, totp_enabled")
+        .eq("id", context.userId)
+        .maybeSingle());
+    }
+    if (recErr) throw new Error(recErr.message);
 
     if (!profile?.totp_secret) throw new Error("لم يبدأ تسجيل 2FA بعد.");
     if (profile.totp_enabled) throw new Error("2FA مفعّل بالفعل.");
@@ -189,10 +204,16 @@ export const confirmTotpEnrollment = createServerFn({ method: "POST" })
     const hashedBackupCodes = backupCodes.map((c) => hashBackupCode(c, authSecret));
 
     if ((supabaseAdmin as any)?.drizzle) {
-      const { error: enableErr } = await (supabaseAdmin as any).rpc("auth_enable_totp", {
+      let { error: enableErr } = await (supabaseAdmin as any).rpc("auth_enable_totp", {
         _user_id: context.userId,
         _backup_codes: hashedBackupCodes,
       });
+      if (enableErr && (enableErr.code === "42883" || /does not exist/i.test(String(enableErr.message ?? "")))) {
+        ({ error: enableErr } = await supabaseAdmin
+          .from("profiles")
+          .update({ totp_enabled: true, totp_backup_codes: hashedBackupCodes })
+          .eq("id", context.userId));
+      }
       if (enableErr) throw new Error(enableErr.message);
     } else {
       await supabaseAdmin
@@ -256,9 +277,15 @@ export const disableTotp = createServerFn({ method: "POST" })
     if (!check.verified) throw new Error("رمز التحقق غير صحيح.");
 
     if ((supabaseAdmin as any)?.drizzle) {
-      const { error: disErr } = await (supabaseAdmin as any).rpc("auth_disable_totp", {
+      let { error: disErr } = await (supabaseAdmin as any).rpc("auth_disable_totp", {
         _user_id: context.userId,
       });
+      if (disErr && (disErr.code === "42883" || /does not exist/i.test(String(disErr.message ?? "")))) {
+        ({ error: disErr } = await supabaseAdmin
+          .from("profiles")
+          .update({ totp_secret: null, totp_enabled: false, totp_backup_codes: [] })
+          .eq("id", context.userId));
+      }
       if (disErr) throw new Error(disErr.message);
     } else {
       await supabaseAdmin

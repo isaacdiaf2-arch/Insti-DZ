@@ -7,10 +7,16 @@ import {
   type SupportMessageInput,
 } from "@/lib/inbound.shared";
 
+function isMissingRpcError(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  if (err.code === "42883") return true;
+  return /does not exist/i.test(String(err.message ?? ""));
+}
+
 /**
- * Counts recent inbound submissions strictly via `count_recent_trial_requests` /
- * `count_recent_support_messages` RPC functions. Never falls back to direct table reads
- * (even on 42883) and never fails silently to `0`.
+ * Counts recent inbound submissions via `count_recent_trial_requests` /
+ * `count_recent_support_messages` RPC functions, with a server-only Drizzle fallback on 42883.
+ * Never falls back to `db.from()` and never fails silently to `0`.
  */
 export async function countRecentInboundSafe(
   db: any,
@@ -18,13 +24,27 @@ export async function countRecentInboundSafe(
   email: string,
   since: string,
 ): Promise<number> {
+  const normalized = email.trim().toLowerCase();
   const { data: rpcCount, error: rpcError } = await db.rpc(rpcName, {
-    _email: email.trim().toLowerCase(),
+    _email: normalized,
     _since: since,
   });
 
   if (!rpcError && typeof rpcCount === "number" && Number.isFinite(rpcCount)) {
     return rpcCount;
+  }
+
+  if (isMissingRpcError(rpcError) && db?.drizzle) {
+    const [{ and, eq, gte, sql }, { trialRequests, supportMessages }] = await Promise.all([
+      import("drizzle-orm"),
+      import("../../drizzle/schema"),
+    ]);
+    const table = rpcName === "count_recent_trial_requests" ? trialRequests : supportMessages;
+    const rows = await db.drizzle
+      .select({ count: sql<number>`count(*)::int` })
+      .from(table)
+      .where(and(eq(table.email, normalized), gte(table.createdAt, new Date(since))));
+    return Number(rows?.[0]?.count ?? 0);
   }
 
   console.error(`[Inbound] ${rpcName} RPC failed:`, rpcError?.message ?? "invalid response");

@@ -4,7 +4,7 @@
  * Never caches API calls, server functions, or any
  * authenticated/sensitive payload — those always go to the network.
  */
-const CACHE = "instidz-static-v1";
+const CACHE = "instidz-static-v2";
 
 const isStaticAsset = (url) =>
   url.origin === self.location.origin &&

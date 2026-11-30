@@ -244,15 +244,11 @@ function createInMemoryDb() {
 }
 
 describe("Demo Accounts Authentication, Idempotent Provisioning & RBAC", () => {
-  it("keeps demo mode strictly disabled in production and controllable in development", () => {
+  it("keeps demo mode controllable via ENABLE_DEMO_MODE across production and development", () => {
     const prevNodeEnv = process.env.NODE_ENV;
     const prevDemo = process.env.ENABLE_DEMO_MODE;
     try {
       process.env.NODE_ENV = "production";
-      process.env.ENABLE_DEMO_MODE = "true";
-      expect(isDemoModeAllowed()).toBe(false);
-
-      process.env.NODE_ENV = "development";
       delete process.env.ENABLE_DEMO_MODE;
       expect(isDemoModeAllowed()).toBe(true);
 
@@ -261,6 +257,13 @@ describe("Demo Accounts Authentication, Idempotent Provisioning & RBAC", () => {
 
       process.env.ENABLE_DEMO_MODE = "true";
       expect(isDemoModeAllowed()).toBe(true);
+
+      process.env.NODE_ENV = "development";
+      delete process.env.ENABLE_DEMO_MODE;
+      expect(isDemoModeAllowed()).toBe(true);
+
+      process.env.ENABLE_DEMO_MODE = "false";
+      expect(isDemoModeAllowed()).toBe(false);
     } finally {
       if (prevNodeEnv !== undefined) process.env.NODE_ENV = prevNodeEnv;
       else delete process.env.NODE_ENV;
@@ -352,4 +355,100 @@ describe("Demo Accounts Authentication, Idempotent Provisioning & RBAC", () => {
     );
     expect(loginResult.token).toBeTruthy();
   });
+
+  it("sets Partitioned SameSite=None Secure cookies on HTTPS proxy requests and Lax on HTTP localhost", async () => {
+    const { isHttpsRequest, getSessionCookieOptions } = await import("@/lib/auth-session.server");
+    const httpsProxyReq = new Request("http://localhost:3000/_serverFn/test", {
+      headers: {
+        "x-forwarded-proto": "https",
+        origin: "https://ais-dev-example.run.app",
+      },
+    });
+    expect(isHttpsRequest(httpsProxyReq)).toBe(true);
+    expect(getSessionCookieOptions(httpsProxyReq)).toEqual({
+      httpOnly: true,
+      sameSite: "none",
+      secure: true,
+      partitioned: true,
+      path: "/",
+    });
+
+    const httpLocalReq = new Request("http://localhost:3000/_serverFn/test");
+    const prevEnv = process.env.NODE_ENV;
+    try {
+      process.env.NODE_ENV = "development";
+      expect(isHttpsRequest(httpLocalReq)).toBe(false);
+      expect(getSessionCookieOptions(httpLocalReq)).toEqual({
+        httpOnly: true,
+        sameSite: "lax",
+        secure: false,
+        path: "/",
+      });
+    } finally {
+      if (prevEnv !== undefined) process.env.NODE_ENV = prevEnv;
+      else delete process.env.NODE_ENV;
+    }
+  });
+
+  it("handles missing 0011 auth_lookup_by_email RPC (42883) via profiles fallback while rejecting 42501 permission denied", async () => {
+    const { authRepository } = await import("@/server/auth/auth.repository");
+    const mockProfile = {
+      id: "11111111-1111-1111-1111-111111111111",
+      email: "user@instidz.dz",
+      first_name: "أمين",
+      last_name: "علي",
+      institution_id: null,
+      totp_enabled: false,
+      password_hash: "hash",
+    };
+
+    const db42883: any = {
+      drizzle: {
+        select: () => ({
+          from: () => ({
+            where: () => ({
+              limit: async () => [mockProfile],
+            }),
+          }),
+        }),
+      },
+      rpc: async () => ({
+        data: null,
+        error: { code: "42883", message: "function public.auth_lookup_by_email(text) does not exist" },
+      }),
+    };
+    const found = await authRepository(db42883).findAuthRecordByEmail("user@instidz.dz");
+    expect(found?.id).toBe(mockProfile.id);
+
+    const db42501: any = {
+      drizzle: {},
+      rpc: async () => ({
+        data: null,
+        error: { code: "42501", message: "permission denied for function auth_lookup_by_email" },
+      }),
+      from: () => {
+        throw new Error("Must not bypass 42501");
+      },
+    };
+    await expect(authRepository(db42501).findAuthRecordByEmail("user@instidz.dz")).rejects.toThrow(/42501|permission denied|Database error/i);
+  });
+
+  it("verifies salted scrypt vault digests without accepting wrong credentials", async () => {
+    const { scryptSync, randomBytes } = await import("node:crypto");
+    const { verifyScryptDigest, verifyPlatformConsoleCredentials, verifyPlatformActivityPin } = await import(
+      "@/server/auth/platform-vault.server"
+    );
+
+    const salt = randomBytes(16).toString("hex");
+    const derived = scryptSync("SyntheticVaultPass#99", salt, 64, { N: 16384, r: 8, p: 1 }).toString("hex");
+    const digest = `scrypt$v1$${salt}$${derived}`;
+
+    expect(verifyScryptDigest("SyntheticVaultPass#99", digest)).toBe(true);
+    expect(verifyScryptDigest("WrongPass", digest)).toBe(false);
+    expect(verifyScryptDigest("SyntheticVaultPass#99", "invalid-format")).toBe(false);
+
+    expect(verifyPlatformConsoleCredentials("0000000000", "wrong-pass")).toBe(false);
+    expect(verifyPlatformActivityPin("0000000000")).toBe(false);
+  });
 });
+

@@ -3,16 +3,15 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import {
-  BarChart3,
+  BarChart2,
   Building2,
   CreditCard,
   FileSignature,
-  LifeBuoy,
+  Headphones,
   Users,
   CheckCircle2,
   Clock,
   XCircle,
-  PauseCircle,
   Banknote,
   KeyRound,
   CalendarClock,
@@ -25,25 +24,32 @@ import {
   ShieldCheck,
   Database,
   MonitorSmartphone,
+  LayoutDashboard,
+  ClipboardCheck,
+  Crown,
+  Wallet,
+  ReceiptText,
+  LockKeyhole,
 } from "lucide-react";
 
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  DashboardShell,
-  StatCard,
-  EmptyState,
-  QuickAction,
-  ModuleCard,
-} from "@/components/dashboard/DashboardShell";
+import { StatCard, EmptyState } from "@/components/dashboard/DashboardShell";
+import { PlatformAdminShell } from "@/components/dashboard/PlatformAdminShell";
+import { PlatformOverview } from "@/components/dashboard/PlatformOverview";
+import type {
+  AdminDashboardPayload,
+  AdminNavItem,
+  AlertBreakdownItem,
+  GlobalSearchHit,
+} from "@/components/dashboard/platform-admin.types";
 
 import { setInstitutionStatus, getPlatformAdminDashboardData } from "@/lib/platform.functions";
 
 import { reviewPaymentWithAudit } from "@/lib/payment.functions";
 import { runSubscriptionExpiry } from "@/lib/subscription-license.functions";
 import { OfficialContractsPanel } from "@/components/dashboard/OfficialContractsPanel";
-import { CONTRACT_STATUS_LABEL, type ContractStatus } from "@/lib/contracts.shared";
 import { resolvePasswordReset } from "@/lib/auth.functions";
 import { decideTrialRequest } from "@/lib/inbound.functions";
 import { getSignedMediaUrl } from "@/lib/storage.functions";
@@ -77,25 +83,25 @@ export const Route = createFileRoute("/_authenticated/admin")({
   component: AdminDashboard,
 });
 
-const nav = [
-  { key: "home", label: "الرئيسية", icon: BarChart3 },
-  { key: "review", label: "مراجعة الطلبات", icon: ShieldCheck },
+const BASE_NAV: Array<{ key: string; label: string; icon: AdminNavItem["icon"] }> = [
+  { key: "home", label: "الرئيسية", icon: LayoutDashboard },
   { key: "institutions", label: "المؤسسات", icon: Building2 },
-  { key: "subscriptions", label: "الاشتراكات", icon: CalendarClock },
-  { key: "payments", label: "المدفوعات", icon: CreditCard },
-  { key: "invoices", label: "الفواتير", icon: Banknote },
-  { key: "contracts", label: "العقود الإلكترونية", icon: FileSignature },
+  { key: "review", label: "طلبات التسجيل والمراجعة", icon: ClipboardCheck },
+  { key: "subscriptions", label: "الاشتراكات والباقات", icon: Crown },
+  { key: "payments", label: "الإدارة المالية", icon: Wallet },
+  { key: "invoices", label: "الفواتير", icon: ReceiptText },
+  { key: "contracts", label: "العقود والاتفاقيات", icon: FileSignature },
   { key: "licenses", label: "التراخيص", icon: KeyRound },
   { key: "users", label: "المستخدمون", icon: Users },
-  { key: "changes", label: "طلبات التعديل", icon: Mail },
   { key: "trials", label: "طلبات التجربة", icon: Rocket },
-  { key: "resets", label: "طلبات كلمة المرور", icon: KeyRound },
-  { key: "reports", label: "التقارير", icon: Download },
-  { key: "audit", label: "سجل التدقيق", icon: Database },
-  { key: "activity", label: "سجل العمليات", icon: Activity },
+  { key: "support", label: "الدعم الفني", icon: Headphones },
+  { key: "changes", label: "طلبات التعديل", icon: Mail },
+  { key: "resets", label: "كلمات المرور", icon: LockKeyhole },
+  { key: "reports", label: "التحليلات والتقارير", icon: BarChart2 },
   { key: "preview", label: "معاينة اللوحات", icon: MonitorSmartphone },
-  { key: "security", label: "الأمان و 2FA", icon: ShieldCheck },
-  { key: "support", label: "الدعم", icon: LifeBuoy },
+  { key: "security", label: "الأمان والصلاحيات", icon: ShieldCheck },
+  { key: "activity", label: "مراقبة النظام والعمليات", icon: Activity },
+  { key: "audit", label: "سجل التدقيق", icon: Database },
 ];
 
 
@@ -133,102 +139,6 @@ function downloadCsv(filename: string, rows: (string | number)[][]) {
   URL.revokeObjectURL(url);
 }
 
-interface AdminInstitutionRow {
-  id: string;
-  name: string;
-  type: string;
-  wilaya: string;
-  commune: string;
-  email: string;
-  phone: string;
-  status: string;
-  subscription_end: string | null;
-}
-
-interface AdminPaymentRow {
-  id: string;
-  amount: number | string;
-  method: string;
-  status: string;
-  paid_at: string;
-  expires_at: string | null;
-  proof_url: string | null;
-  institutions?: { name: string } | null;
-}
-
-interface AdminProfileRow {
-  id: string;
-  email: string;
-  first_name: string;
-  last_name: string;
-  phone: string | null;
-  institutions?: { name: string } | null;
-}
-
-interface AdminRoleRow {
-  user_id: string;
-  role: string;
-}
-
-interface AdminContractRow {
-  id: string;
-  status: string;
-}
-
-interface AdminEventRow {
-  id: string;
-  institution_id: string;
-  status: string;
-  note: string | null;
-  created_at: string;
-  contracts?: { contract_number: string | null } | null;
-}
-
-interface AdminSupportRow {
-  id: string;
-  first_name: string;
-  last_name: string;
-  institution_name: string | null;
-  wilaya: string | null;
-  commune: string | null;
-  address: string | null;
-  phone: string;
-  email: string;
-  message: string | null;
-}
-
-interface AdminResetRow {
-  id: string;
-  full_name: string | null;
-  email: string;
-  status: string;
-  temp_code: string | null;
-}
-
-interface AdminTrialRow {
-  id: string;
-  institution_name: string;
-  contact_name?: string;
-  email: string;
-  phone: string;
-  motivation: string;
-  status: string;
-  trial_ends_at?: string | null;
-  created_at: string;
-}
-
-interface AdminDashboardPayload {
-  institutions: AdminInstitutionRow[];
-  payments: AdminPaymentRow[];
-  profiles: AdminProfileRow[];
-  roles: AdminRoleRow[];
-  contracts: AdminContractRow[];
-  events: AdminEventRow[];
-  support: AdminSupportRow[];
-  resets: AdminResetRow[];
-  trials: AdminTrialRow[];
-}
-
 function AdminDashboard() {
   const [tab, setTab] = useState("home");
   const [instQuery, setInstQuery] = useState("");
@@ -236,7 +146,6 @@ function AdminDashboard() {
   const [userQuery, setUserQuery] = useState("");
   const [userRole, setUserRole] = useState<string>("all");
   const [payFilter, setPayFilter] = useState<string>("all");
-  const [contractFilter, _setContractFilter] = useState<string>("all");
   const queryClient = useQueryClient();
 
   const account = useAccount();
@@ -249,14 +158,8 @@ function AdminDashboard() {
     queryFn: async () => (await adminDataFn()) as AdminDashboardPayload,
   });
 
-  const institutions = { data: adminData.data?.institutions ?? [] };
-  const payments = { data: adminData.data?.payments ?? [] };
-  const profiles = { data: adminData.data?.profiles ?? [] };
-  const roles = { data: adminData.data?.roles ?? [] };
-  const contracts = { data: adminData.data?.contracts ?? [] };
-  const events = { data: adminData.data?.events ?? [] };
   const support = { data: adminData.data?.support ?? [] };
-  const resets = { data: adminData.data?.resets ?? [] };
+  const resets = useMemo(() => adminData.data?.resets ?? [], [adminData.data?.resets]);
 
   const resolveResetFn = useServerFn(resolvePasswordReset);
 
@@ -270,7 +173,7 @@ function AdminDashboard() {
       toast.success(res.tempCode ? `الرمز المؤقت: ${res.tempCode}` : "تمت معالجة الطلب.", {
         duration: 12000,
       });
-      queryClient.invalidateQueries({ queryKey: ["admin", "resets"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin"] });
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -310,11 +213,12 @@ function AdminDashboard() {
     onError: (e: Error) => toast.error(e.message),
   });
 
-  const list = institutions.data ?? [];
-  const pays = payments.data ?? [];
-  const roleList = roles.data ?? [];
-  const contractList = contracts.data ?? [];
-  const profileList = profiles.data ?? [];
+  const list = useMemo(() => adminData.data?.institutions ?? [], [adminData.data?.institutions]);
+  const pays = useMemo(() => adminData.data?.payments ?? [], [adminData.data?.payments]);
+  const roleList = useMemo(() => adminData.data?.roles ?? [], [adminData.data?.roles]);
+  const contractList = useMemo(() => adminData.data?.contracts ?? [], [adminData.data?.contracts]);
+  const profileList = useMemo(() => adminData.data?.profiles ?? [], [adminData.data?.profiles]);
+  const trialList = useMemo(() => adminData.data?.trials ?? [], [adminData.data?.trials]);
 
   const accepted = pays.filter((p) => p.status === "verified" || p.status === "accepted");
   const revenue = accepted.reduce((sum, p) => sum + Number(p.amount), 0);
@@ -345,13 +249,7 @@ function AdminDashboard() {
     );
   }, [list, instQuery, instFilter]);
 
-  const instNames = useMemo(
-    () => new Map(list.map((i) => [i.id, i.name])),
-    [list],
-  );
-
   const roleByUser = useMemo(() => {
-
     const map = new Map<string, string[]>();
     roleList.forEach((r) => {
       map.set(r.user_id, [...(map.get(r.user_id) ?? []), r.role]);
@@ -378,11 +276,6 @@ function AdminDashboard() {
         ? p.status === "verified" || p.status === "accepted"
         : p.status === payFilter),
   );
-  const _filteredContracts = contractList.filter(
-    (c) => contractFilter === "all" || c.status === contractFilter,
-  );
-
-  const trialList: AdminTrialRow[] = adminData.data?.trials ?? [];
 
   const decideTrial = useServerFn(decideTrialRequest);
   const trialDecision = useMutation({
@@ -394,19 +287,138 @@ function AdminDashboard() {
     onError: (e: Error) => toast.error(e.message),
   });
 
+  const pendingPaymentsCount = pays.filter((p) => p.status === "pending").length;
+  const awaitingContractsCount = contractList.filter((c) => c.status === "awaiting_platform").length;
+  const pendingInstCount = list.filter((i) => i.status === "pending").length;
+  const pendingTrialsCount = trialList.filter((t) => t.status === "pending").length;
+  const pendingResetsCount = resets.filter((r) => r.status === "pending").length;
+
   const pendingAlerts =
-    pays.filter((p) => p.status === "pending").length +
-    contractList.filter((c) => c.status === "awaiting_platform").length +
-    trialList.filter((t) => t.status === "pending").length +
-    (resets.data ?? []).filter((r) => r.status === "pending").length;
+    pendingPaymentsCount +
+    awaitingContractsCount +
+    pendingTrialsCount +
+    pendingResetsCount;
+
+  const navWithBadges: AdminNavItem[] = useMemo(
+    () =>
+      BASE_NAV.map((item) => {
+        if (item.key === "review" && pendingInstCount > 0) {
+          return { ...item, badge: pendingInstCount };
+        }
+        if (item.key === "payments" && pendingPaymentsCount > 0) {
+          return { ...item, badge: pendingPaymentsCount };
+        }
+        if (item.key === "contracts" && awaitingContractsCount > 0) {
+          return { ...item, badge: awaitingContractsCount };
+        }
+        if (item.key === "trials" && pendingTrialsCount > 0) {
+          return { ...item, badge: pendingTrialsCount };
+        }
+        if (item.key === "resets" && pendingResetsCount > 0) {
+          return { ...item, badge: pendingResetsCount };
+        }
+        return item;
+      }),
+    [
+      awaitingContractsCount,
+      pendingInstCount,
+      pendingPaymentsCount,
+      pendingResetsCount,
+      pendingTrialsCount,
+    ],
+  );
+
+  const alertItems: AlertBreakdownItem[] = useMemo(
+    () => [
+      {
+        key: "payments",
+        label: "مدفوعات بانتظار التحقق",
+        count: pendingPaymentsCount,
+        tab: "payments",
+      },
+      {
+        key: "review",
+        label: "مؤسسات قيد المراجعة",
+        count: pendingInstCount,
+        tab: "review",
+      },
+      {
+        key: "contracts",
+        label: "عقود بانتظار إمضاء المنصة",
+        count: awaitingContractsCount,
+        tab: "contracts",
+      },
+      {
+        key: "trials",
+        label: "طلبات تجربة جديدة",
+        count: pendingTrialsCount,
+        tab: "trials",
+      },
+      {
+        key: "resets",
+        label: "طلبات استعادة كلمة المرور",
+        count: pendingResetsCount,
+        tab: "resets",
+      },
+    ],
+    [
+      awaitingContractsCount,
+      pendingInstCount,
+      pendingPaymentsCount,
+      pendingResetsCount,
+      pendingTrialsCount,
+    ],
+  );
+
+  const searchHits: GlobalSearchHit[] = useMemo(() => {
+    const instHits: GlobalSearchHit[] = list.map((i) => ({
+      id: `inst:${i.id}`,
+      label: i.name,
+      sublabel: `${i.type} · ${i.wilaya}`,
+      category: "institution",
+      tab: "institutions",
+      query: i.name,
+    }));
+    const userHits: GlobalSearchHit[] = profileList.slice(0, 80).map((u) => ({
+      id: `user:${u.id}`,
+      label: `${u.first_name} ${u.last_name}`.trim() || u.email,
+      sublabel: u.email,
+      category: "user",
+      tab: "users",
+      query: u.email,
+    }));
+    const paymentHits: GlobalSearchHit[] = pays.slice(0, 40).map((p) => ({
+      id: `pay:${p.id}`,
+      label: p.institutions?.name ?? "دفعة مؤسسة",
+      sublabel: `${Number(p.amount || 0).toLocaleString("en-US")} دج · ${p.paid_at}`,
+      category: "payment",
+      tab: "payments",
+    }));
+    return [...instHits, ...userHits, ...paymentHits];
+  }, [list, pays, profileList]);
+
+  function handleSelectSearchHit(hit: GlobalSearchHit) {
+    if (hit.category === "institution" && hit.query) {
+      setInstFilter("all");
+      setInstQuery(hit.query);
+    } else if (hit.category === "user" && hit.query) {
+      setUserRole("all");
+      setUserQuery(hit.query);
+    }
+    setTab(hit.tab);
+  }
+
+  const activeNavLabel = BASE_NAV.find((n) => n.key === tab)?.label ?? "لوحة مدير المنصة";
 
   return (
-    <DashboardShell
-      title="لوحة مدير المنصة"
-      nav={nav}
+    <PlatformAdminShell
+      nav={navWithBadges}
       active={tab}
       onChange={setTab}
       notifications={pendingAlerts}
+      alertItems={alertItems}
+      searchHits={searchHits}
+      onSelectSearchHit={handleSelectSearchHit}
     >
       {!account.isLoading && account.data?.user && !totpEnabled ? (
         <div className="space-y-4">
@@ -423,145 +435,32 @@ function AdminDashboard() {
         </div>
       ) : (
         <>
+          {tab !== "home" && (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+              <div>
+                <h1 className="font-display text-xl font-extrabold text-foreground">
+                  {activeNavLabel}
+                </h1>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => setTab("home")}>
+                العودة إلى الرئيسية
+              </Button>
+            </div>
+          )}
+
           {tab === "home" && (
-        <div className="space-y-4">
-          <section className="card-soft p-4">
-            <h2 className="mb-3 text-base">⚡ إجراءات سريعة</h2>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-              <QuickAction label="إضافة مؤسسة" icon={Building2} tone="brand" onClick={() => setTab("institutions")} />
-              <QuickAction label="مراجعة المدفوعات" icon={CreditCard} tone="info" onClick={() => setTab("payments")} />
-              <QuickAction label="اعتماد العقود" icon={FileSignature} tone="success" onClick={() => setTab("contracts")} />
-              <QuickAction label="طلبات التجربة" icon={Rocket} tone="warning" onClick={() => setTab("trials")} />
-              <QuickAction label="كلمات المرور" icon={KeyRound} tone="destructive" onClick={() => setTab("resets")} />
-              <QuickAction label="تصدير التقارير" icon={Download} tone="brand" onClick={() => setTab("reports")} />
-            </div>
-          </section>
-
-          <section>
-            <h2 className="mb-3 text-base">🗂️ وحدات الإدارة</h2>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <ModuleCard title="المؤسسات" description="اعتماد وتعليق وإدارة المؤسسات" icon={Building2} count={list.length} onClick={() => setTab("institutions")} />
-              <ModuleCard title="المستخدمون" description="المديرون والأساتذة والطلاب" icon={Users} count={profileList.length} onClick={() => setTab("users")} />
-              <ModuleCard title="الاشتراكات" description="متابعة تواريخ التجديد والانتهاء" icon={CalendarClock} count={list.filter((i) => i.subscription_end).length} onClick={() => setTab("subscriptions")} />
-              <ModuleCard title="المدفوعات" description="وصولات CCP والتحقق اليدوي" icon={CreditCard} count={pays.length} onClick={() => setTab("payments")} />
-              <ModuleCard title="العقود" description="الإمضاء الإلكتروني والاعتماد" icon={FileSignature} count={contractList.length} onClick={() => setTab("contracts")} />
-              <ModuleCard title="طلبات التجربة" description="تجربة مجانية لمدة 24 ساعة" icon={Rocket} count={trialList.length} onClick={() => setTab("trials")} />
-            </div>
-          </section>
-
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-
-            <StatCard label="إجمالي المؤسسات" value={list.length} icon={Building2} />
-            <StatCard
-              label="المؤسسات النشطة"
-              value={list.filter((i) => i.status === "active").length}
-              icon={CheckCircle2}
+            <PlatformOverview
+              data={adminData.data}
+              isLoading={adminData.isLoading || adminData.isFetching}
+              onRefresh={() => void queryClient.invalidateQueries({ queryKey: ["admin"] })}
+              onNavigate={setTab}
+              reviewBusy={review.isPending}
+              onReviewPayment={(paymentId, decision) =>
+                review.mutate({ paymentId, decision })
+              }
             />
-            <StatCard
-              label="قيد المراجعة"
-              value={list.filter((i) => i.status === "pending").length}
-              icon={Clock}
-            />
-            <StatCard
-              label="مؤسسات موقوفة"
-              value={list.filter((i) => i.status === "suspended").length}
-              icon={PauseCircle}
-            />
-            <StatCard
-              label="اشتراكات منتهية"
-              value={list.filter((i) => i.status === "expired").length}
-              icon={XCircle}
-            />
-            <StatCard label="إجمالي المستخدمين" value={profileList.length} icon={Users} />
-            <StatCard
-              label="طلبات الدفع المعلقة"
-              value={pays.filter((p) => p.status === "pending").length}
-              icon={CreditCard}
-            />
-            <StatCard
-              label="عقود بانتظار الإمضاء"
-              value={contractList.filter((c) => c.status === "awaiting_platform").length}
-              icon={FileSignature}
-            />
-          </div>
+          )}
 
-          <h2 className="pt-2 text-lg">👥 المستخدمون حسب الدور</h2>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            {(["institution_admin", "teacher", "student", "platform_admin"] as const).map((r) => (
-              <StatCard
-                key={r}
-                label={roleLabels[r]}
-                value={roleList.filter((x) => x.role === r).length}
-                icon={Users}
-              />
-            ))}
-          </div>
-
-          <h2 className="pt-2 text-lg">💰 الإيرادات</h2>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <StatCard label="إيرادات اليوم" value={`${sumBy(today).toLocaleString("en-US")} دج`} icon={Banknote} />
-            <StatCard label="إيرادات الشهر" value={`${sumBy(month).toLocaleString("en-US")} دج`} icon={Banknote} />
-            <StatCard label="إيرادات السنة" value={`${sumBy(year).toLocaleString("en-US")} دج`} icon={Banknote} />
-            <StatCard label="الإيرادات الكلية" value={`${revenue.toLocaleString("en-US")} دج`} icon={Banknote} />
-          </div>
-
-          <h2 className="pt-2 text-lg">🔔 تنبيهات مهمة</h2>
-          <div className="space-y-2">
-            {pays.filter((p) => p.status === "pending").length > 0 && (
-              <AlertRow
-                text={`${pays.filter((p) => p.status === "pending").length} طلب دفع بانتظار المراجعة`}
-                onClick={() => setTab("payments")}
-              />
-            )}
-            {contractList.filter((c) => c.status === "awaiting_platform").length > 0 && (
-              <AlertRow
-                text={`${contractList.filter((c) => c.status === "awaiting_platform").length} عقد بانتظار إمضاء المنصة`}
-                onClick={() => setTab("contracts")}
-              />
-            )}
-            {expiringSoon.length > 0 && (
-              <AlertRow
-                text={`${expiringSoon.length} اشتراك ينتهي خلال 30 يومًا`}
-                onClick={() => setTab("subscriptions")}
-              />
-            )}
-            {(resets.data ?? []).filter((r) => r.status === "pending").length > 0 && (
-              <AlertRow
-                text={`${(resets.data ?? []).filter((r) => r.status === "pending").length} طلب إعادة تعيين كلمة مرور`}
-                onClick={() => setTab("resets")}
-              />
-            )}
-            {pays.filter((p) => p.status === "pending").length === 0 &&
-              contractList.filter((c) => c.status === "awaiting_platform").length === 0 &&
-              expiringSoon.length === 0 && <EmptyState text="لا توجد تنبيهات حاليًا." />}
-          </div>
-
-          <h2 className="pt-2 text-lg">🕒 آخر العمليات</h2>
-          <div className="space-y-2">
-            {(events.data ?? []).length === 0 && <EmptyState text="لا توجد عمليات مسجّلة." />}
-            {(events.data ?? []).slice(0, 6).map((e) => (
-              <EventRow key={e.id} event={e} institutionName={instNames.get(e.institution_id)} />
-
-            ))}
-          </div>
-
-          <h2 className="pt-2 text-lg">🛠️ أدوات النظام</h2>
-          <div className="grid gap-3 sm:grid-cols-3">
-            <ModuleCard title="سجل العمليات" description="تتبع كل تغييرات المنصة" icon={Activity} onClick={() => setTab("activity")} />
-            <ModuleCard title="التقارير والتصدير" description="تصدير البيانات بصيغة CSV" icon={Database} onClick={() => setTab("reports")} />
-            <ModuleCard title="الدعم والرسائل" description="رسائل التواصل الواردة" icon={Mail} onClick={() => setTab("support")} />
-            <ModuleCard title="معاينة اللوحات" description="فتح لوحة المؤسسة والأستاذ والطالب" icon={MonitorSmartphone} onClick={() => setTab("preview")} />
-          </div>
-
-          <div className="card-soft flex items-start gap-3 p-4">
-            <ShieldCheck className="h-5 w-5 shrink-0 text-success" />
-            <p className="text-xs text-muted-foreground">
-              جميع البيانات معزولة لكل مؤسسة عبر سياسات أمان على مستوى الصفوف، ولا يمكن لأي مؤسسة
-              الاطلاع على بيانات مؤسسة أخرى.
-            </p>
-          </div>
-        </div>
-      )}
 
       {tab === "review" && <InstitutionReviewPanel />}
 
@@ -823,10 +722,10 @@ function AdminDashboard() {
 
       {tab === "resets" && (
         <div className="space-y-3">
-          {(resets.data ?? []).length === 0 && (
+          {resets.length === 0 && (
             <EmptyState text="لا توجد طلبات إعادة تعيين كلمة المرور." />
           )}
-          {(resets.data ?? []).map((r) => (
+          {resets.map((r) => (
             <div key={r.id} className="card-soft p-4 text-sm">
               <p className="font-semibold">{r.full_name}</p>
               <p className="text-xs text-muted-foreground" dir="ltr">
@@ -1060,7 +959,7 @@ function AdminDashboard() {
           {tab === "security" && <TotpSettings />}
         </>
       )}
-    </DashboardShell>
+    </PlatformAdminShell>
   );
 }
 
@@ -1082,68 +981,13 @@ function FilterTabs({
           onClick={() => onChange(key)}
           className={`rounded-md border px-3 py-1.5 text-xs transition-colors ${
             value === key
-              ? "border-foreground bg-foreground text-background"
+              ? "border-primary bg-primary text-primary-foreground"
               : "border-border text-muted-foreground hover:text-foreground"
           }`}
         >
           {label}
         </button>
       ))}
-    </div>
-  );
-}
-
-function AlertRow({ text, onClick }: { text: string; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="card-soft flex w-full items-center gap-2 p-3 text-start text-sm hover:bg-secondary"
-    >
-      <AlertTriangle className="h-4 w-4 shrink-0 text-muted-foreground" />
-      <span className="text-foreground">{text}</span>
-    </button>
-  );
-}
-
-function EventRow({
-  event,
-  institutionName,
-}: {
-  event: {
-    id: string;
-    status: string;
-    note: string | null;
-    created_at: string;
-    contracts?: { contract_number: string | null } | null;
-  };
-  institutionName?: string;
-}) {
-  return (
-    <div className="card-soft flex flex-wrap items-center gap-2 p-3 text-sm">
-      <Activity className="h-4 w-4 shrink-0 text-muted-foreground" />
-      <span className="font-semibold">{institutionName ?? "—"}</span>
-
-      <span className="text-muted-foreground">{event.note ?? event.status}</span>
-      <span className="text-xs text-muted-foreground" dir="ltr">
-        {event.contracts?.contract_number ?? ""}
-      </span>
-      <span className="ms-auto text-xs text-muted-foreground" dir="ltr">
-        {new Date(event.created_at).toLocaleString("fr-DZ")}
-      </span>
-    </div>
-  );
-}
-
-function SignatureBox({ title, value }: { title: string; value: string | null }) {
-  return (
-    <div className="rounded-lg border border-border p-3">
-      <p className="text-xs text-muted-foreground">{title}</p>
-      {value ? (
-        <img src={value} alt={title} className="mt-2 h-20 w-full object-contain" />
-      ) : (
-        <p className="mt-2 text-xs text-muted-foreground">لم يتم الإمضاء بعد</p>
-      )}
     </div>
   );
 }

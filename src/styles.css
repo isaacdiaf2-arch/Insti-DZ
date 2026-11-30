@@ -226,3 +226,78 @@
     width: 100%;
   }
 }
+
+/* الهوية البصرية الخاصة بلوحة تحكم مدير المنصة (معزولة عن باقي اللوحات) */
+.platform-admin-theme {
+  --canvas: #f5f6f2;
+  --background: #ffffff;
+  --foreground: #171c19;
+  --card: #ffffff;
+  --card-foreground: #171c19;
+  --popover: #ffffff;
+  --popover-foreground: #171c19;
+  --primary: #0f6b4e;
+  --primary-foreground: #ffffff;
+  --secondary: #f2f4ef;
+  --secondary-foreground: #262e29;
+  --muted: #f4f6f2;
+  --muted-foreground: #68736c;
+  --accent: #eef2ec;
+  --accent-foreground: #171c19;
+  --brand: #0f6b4e;
+  --brand-foreground: #ffffff;
+  --brand-soft: #e6f3ed;
+  --border: #e5e9e2;
+  --input: #e5e9e2;
+  --ring: #0f6b4e;
+  --success: #15803d;
+  --success-soft: #e7f6ec;
+  --warning: #b45309;
+  --warning-soft: #fef3dc;
+  --destructive: #c83e37;
+  --destructive-soft: #fdecea;
+  --info: #2563eb;
+  --info-soft: #eaf1fe;
+  --sidebar: #141715;
+  --sidebar-foreground: #edf0ed;
+  --sidebar-primary: #0f6b4e;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #1f2421;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #252b27;
+  --shadow-soft: 0 1px 2px rgba(15, 23, 18, 0.04);
+  --shadow-lift: 0 4px 12px rgba(15, 23, 18, 0.07);
+}
+
+.dark .platform-admin-theme {
+  --canvas: #0f1210;
+  --background: #141815;
+  --foreground: #f2f5f2;
+  --card: #181d1a;
+  --card-foreground: #f2f5f2;
+  --popover: #181d1a;
+  --popover-foreground: #f2f5f2;
+  --primary: #178a65;
+  --primary-foreground: #ffffff;
+  --secondary: #202622;
+  --secondary-foreground: #e6ebe7;
+  --muted: #202622;
+  --muted-foreground: #9ca7a0;
+  --accent: #242b26;
+  --accent-foreground: #f2f5f2;
+  --brand: #178a65;
+  --brand-foreground: #ffffff;
+  --brand-soft: #132e24;
+  --border: rgba(255, 255, 255, 0.11);
+  --input: rgba(255, 255, 255, 0.14);
+  --ring: #178a65;
+  --success: #34d399;
+  --success-soft: rgba(16, 185, 129, 0.14);
+  --warning: #fbbf24;
+  --warning-soft: rgba(245, 158, 11, 0.14);
+  --destructive: #f87171;
+  --destructive-soft: rgba(239, 68, 68, 0.15);
+  --info: #60a5fa;
+  --info-soft: rgba(59, 130, 246, 0.15);
+}
+

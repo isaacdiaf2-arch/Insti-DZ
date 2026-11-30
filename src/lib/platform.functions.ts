@@ -367,8 +367,48 @@ export const getPlatformAdminDashboardData = createServerFn({ method: "POST" })
   .handler(async ({ context }) => {
     const { requirePlatformAdmin } = await import("./contracts.server");
     await requirePlatformAdmin(context);
-    const { getServiceDb } = await import("@/server/db/adapter");
+    const { getServiceDb, verifyDatabaseConnection } = await import("@/server/db/adapter");
     const db = await getServiceDb();
+
+    const dbStart = Date.now();
+    let dbHealthy = false;
+    let dbLatencyMs = 0;
+    try {
+      await verifyDatabaseConnection();
+      const probe = await db.from("institutions").select("id").limit(1).maybeSingle();
+      dbHealthy = !probe.error;
+      dbLatencyMs = Date.now() - dbStart;
+    } catch {
+      dbHealthy = false;
+      dbLatencyMs = Date.now() - dbStart;
+    }
+
+    const storageHealth = await (async (): Promise<{
+      status: "operational" | "warning" | "down";
+      mode: "s3" | "local";
+    }> => {
+      const endpoint = (process.env.S3_ENDPOINT || process.env.STORAGE_ENDPOINT || "").trim();
+      const accessKey = (process.env.S3_ACCESS_KEY_ID || "").trim();
+      const secretKey = (process.env.S3_SECRET_ACCESS_KEY || "").trim();
+      if (endpoint && accessKey && secretKey) {
+        return { status: "operational", mode: "s3" };
+      }
+      if (process.env.NODE_ENV === "production" && process.env.ALLOW_LOCAL_STORAGE !== "true") {
+        return { status: "warning", mode: "s3" };
+      }
+      try {
+        const { access, constants, mkdir } = await import("node:fs/promises");
+        const path = await import("node:path");
+        const storageDir = path.resolve(
+          process.env.LOCAL_STORAGE_DIR?.trim() || path.resolve(process.cwd(), ".studydz-storage"),
+        );
+        await mkdir(storageDir, { recursive: true });
+        await access(storageDir, constants.R_OK | constants.W_OK);
+        return { status: "operational", mode: "local" };
+      } catch {
+        return { status: "down", mode: "local" };
+      }
+    })();
 
     const [
       institutionsRes,
@@ -380,25 +420,34 @@ export const getPlatformAdminDashboardData = createServerFn({ method: "POST" })
       supportRes,
       resetsRes,
       trialsRes,
+      auditLogsRes,
     ] = await Promise.all([
-      db.from("institutions").select("*").order("created_at", { ascending: false }).limit(200),
-      db.from("payments").select("*, institutions(name)").order("created_at", { ascending: false }).limit(200),
+      db.from("institutions").select("*").order("created_at", { ascending: false }).limit(500),
+      db.from("payments").select("*, institutions(name)").order("created_at", { ascending: false }).limit(500),
       db
         .from("profiles")
         .select("id, email, first_name, last_name, phone, institution_id, totp_enabled, created_at, institutions(name)")
         .order("created_at", { ascending: false })
-        .limit(200),
-      db.from("user_roles").select("user_id, role"),
-      db.from("contracts").select("*, institutions(name)").order("created_at", { ascending: false }).limit(200),
+        .limit(1000),
+      db.from("user_roles").select("user_id, role, created_at"),
+      db.from("contracts").select("*, institutions(name)").order("created_at", { ascending: false }).limit(500),
       db.from("contract_events").select("*, contracts(contract_number)").order("created_at", { ascending: false }).limit(100),
       db.from("support_messages").select("*").order("created_at", { ascending: false }),
       db.from("password_reset_requests").select("*").eq("target", "platform_admin").order("created_at", { ascending: false }),
       db.from("trial_requests").select("*").order("created_at", { ascending: false }),
+      db
+        .from("audit_logs")
+        .select("id, action, resource, resource_id, result, created_at, actor_role, institution_id")
+        .order("created_at", { ascending: false })
+        .limit(15),
     ]);
+
+    const paymentsList = paymentsRes.data ?? [];
+    const pendingPayments = paymentsList.filter((p: any) => p.status === "pending").length;
 
     return {
       institutions: institutionsRes.data ?? [],
-      payments: paymentsRes.data ?? [],
+      payments: paymentsList,
       profiles: profilesRes.data ?? [],
       roles: rolesRes.data ?? [],
       contracts: contractsRes.data ?? [],
@@ -406,6 +455,24 @@ export const getPlatformAdminDashboardData = createServerFn({ method: "POST" })
       support: supportRes.data ?? [],
       resets: resetsRes.data ?? [],
       trials: trialsRes.data ?? [],
+      auditLogs: auditLogsRes.data ?? [],
+      systemHealth: {
+        checkedAt: new Date().toISOString(),
+        database: {
+          status: dbHealthy ? ("operational" as const) : ("down" as const),
+          latencyMs: dbLatencyMs,
+        },
+        appServer: {
+          status: "operational" as const,
+          uptimeSeconds: Math.round(process.uptime()),
+        },
+        payments: {
+          status: paymentsRes.error ? ("down" as const) : ("operational" as const),
+          pendingCount: pendingPayments,
+        },
+        storage: storageHealth,
+      },
     };
   });
+
 
