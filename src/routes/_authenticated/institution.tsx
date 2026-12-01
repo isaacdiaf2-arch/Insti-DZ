@@ -38,6 +38,7 @@ import { AcademicStructure } from "@/components/dashboard/AcademicStructure";
 import { AttendancePanel } from "@/components/dashboard/AttendancePanel";
 import { DownloadCenter } from "@/components/dashboard/DownloadCenter";
 import { AssessmentsPanel } from "@/components/dashboard/AssessmentsPanel";
+import { TotpSettings } from "@/components/dashboard/TotpSettings";
 
 
 export const Route = createFileRoute("/_authenticated/institution")({
@@ -249,8 +250,13 @@ function InstitutionDashboard() {
 
       {tab === "contract" && <OfficialContractsPanel />}
 
-      {tab === "settings" && institution && (
-        <SettingsSection institution={institution} onDone={() => account.refetch()} />
+      {tab === "settings" && (
+        <div className="space-y-6">
+          {institution && (
+            <SettingsSection institution={institution} onDone={() => account.refetch()} />
+          )}
+          <TotpSettings />
+        </div>
       )}
     </DashboardShell>
   );

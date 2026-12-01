@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { sortRoleRows } from "@/lib/auth.shared";
+import { isDemoInstitutionId, isDemoUserId } from "@/lib/demo.shared";
 
 /**
  * Hidden platform-admin entry: verifies against independent database that caller holds
@@ -47,7 +48,7 @@ export const requestPasswordReset = createServerFn({ method: "POST" })
       .ilike("email", data.identifier)
       .maybeSingle();
 
-    if (!profile) {
+    if (!profile || isDemoUserId(profile.id) || isDemoInstitutionId(profile.institution_id)) {
       // No account enumeration: same response either way.
       return { ok: true as const, target: null };
     }
@@ -169,6 +170,9 @@ export const changeMyPassword = createServerFn({ method: "POST" })
       .parse(data),
   )
   .handler(async ({ data, context }) => {
+    if (isDemoUserId(context.userId)) {
+      throw new Error("غير مسموح: لا يمكن تغيير كلمة مرور الحسابات التجريبية.");
+    }
     const { getServiceDb } = await import("@/server/db/adapter");
     const { authService } = await import("@/server/auth/auth.service");
     const db = await getServiceDb();

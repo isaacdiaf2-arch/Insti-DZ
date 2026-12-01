@@ -22,7 +22,7 @@ import { resolveChangeRequestScope, resolveInvoiceListScope } from "../../lib/go
 import { mapPaymentDecisionToStatus } from "../../lib/payment.functions";
 import { countFailedLoginAttemptsSafe } from "../../lib/rate-limit.functions";
 import { countRecentInboundSafe } from "../../lib/inbound.functions";
-import { generateTotpForStep, base32Decode } from "../../lib/totp.functions";
+import { generateTotpForStep, base32Decode, matchesTotpWindow } from "../../lib/totp.functions";
 import { verifyTotpOrBackupCode } from "../../lib/totp.server";
 import { requirePlatformAdmin } from "../../lib/contracts.server";
 import { assertSameOriginRequest } from "../../integrations/supabase/auth-middleware";
@@ -177,6 +177,40 @@ describe("Part 1 Security & Auth Hardening Suite", () => {
         else delete process.env.AUTH_SECRET;
         if (prevJwt !== undefined) process.env.JWT_SECRET = prevJwt;
         else delete process.env.JWT_SECRET;
+      }
+    });
+
+    it("fails closed in NODE_ENV=production when AUTH_SECRET is missing and restricts ephemeral secret to development", () => {
+      const prevAuth = process.env.AUTH_SECRET;
+      const prevJwt = process.env.JWT_SECRET;
+      const prevNodeEnv = process.env.NODE_ENV;
+      const prevVitest = process.env.VITEST;
+      const prevPoolId = process.env.VITEST_POOL_ID;
+      try {
+        delete process.env.AUTH_SECRET;
+        delete process.env.JWT_SECRET;
+        delete process.env.VITEST;
+        delete process.env.VITEST_POOL_ID;
+
+        process.env.NODE_ENV = "production";
+        expect(() => getAuthSecret()).toThrow(/AUTH_SECRET/);
+
+        process.env.NODE_ENV = "development";
+        const devSecret1 = getAuthSecret();
+        const devSecret2 = getAuthSecret();
+        expect(devSecret1.length).toBeGreaterThanOrEqual(32);
+        expect(devSecret2).toBe(devSecret1);
+      } finally {
+        if (prevAuth !== undefined) process.env.AUTH_SECRET = prevAuth;
+        else delete process.env.AUTH_SECRET;
+        if (prevJwt !== undefined) process.env.JWT_SECRET = prevJwt;
+        else delete process.env.JWT_SECRET;
+        if (prevNodeEnv !== undefined) process.env.NODE_ENV = prevNodeEnv;
+        else delete process.env.NODE_ENV;
+        if (prevVitest !== undefined) process.env.VITEST = prevVitest;
+        else delete process.env.VITEST;
+        if (prevPoolId !== undefined) process.env.VITEST_POOL_ID = prevPoolId;
+        else delete process.env.VITEST_POOL_ID;
       }
     });
   });
@@ -703,10 +737,18 @@ describe("Part 1 Security & Auth Hardening Suite", () => {
       await expect(authenticateBearerToken(challengeToken, db, TEST_SECRET)).rejects.toThrow(/Invalid or expired/);
       expect(verifyTotpChallengeToken(challengeToken, TEST_SECRET).valid).toBe(true);
 
-      // Step 2a: valid TOTP code verifies cleanly
+      // Step 2a: valid TOTP code (and formatted with space) verifies cleanly
       const currentCode = await generateTotpForStep(base32Decode(rawTotpSecret), Math.floor(Date.now() / 1000 / 30));
       const totpCheck = await verifyTotpOrBackupCode(db, adminId, currentCode, TEST_SECRET);
       expect(totpCheck).toEqual({ required: true, verified: true });
+      const formattedCheck = await verifyTotpOrBackupCode(
+        db,
+        adminId,
+        `${currentCode.slice(0, 3)} ${currentCode.slice(3)}`,
+        TEST_SECRET,
+      );
+      expect(formattedCheck).toEqual({ required: true, verified: true });
+      expect(await matchesTotpWindow(rawTotpSecret, "000000", 0)).toBe(false);
 
       // Step 2b: single-use backup code verifies once and cannot be reused
       const backupFirst = await verifyTotpOrBackupCode(db, adminId, backupPlain, TEST_SECRET);
@@ -723,11 +765,35 @@ describe("Part 1 Security & Auth Hardening Suite", () => {
       // Legacy plain token helper sanity check
       const explicitPending = signTotpChallengeToken({ userId: adminId, email: "admin2fa@aman.dz" }, TEST_SECRET);
       expect(verifySessionToken(explicitPending, TEST_SECRET).reason).toBe("invalid_scope");
+
+      // Step 4: unreadable encrypted secret produces clean Arabic error instead of raw cipher exception
+      const corruptedDb = createSecurityTestDb({
+        profiles: [
+          {
+            id: adminId,
+            email: "admin2fa@aman.dz",
+            totp_enabled: true,
+            totp_secret: "enc:v1:invalid.tag.payload",
+            totp_backup_codes: [],
+          },
+        ],
+      });
+      await expect(
+        verifyTotpOrBackupCode(corruptedDb, adminId, "123456", TEST_SECRET),
+      ).rejects.toThrow(/تعذر قراءة مفتاح المصادقة الثنائية/);
     });
 
-    it("prevents third-party TOTP QR leak, raw /health error leaks, legacy contract bypass, and unprotected support inserts", () => {
+    it("prevents third-party TOTP QR leak, exposes 2FA in institution settings, protects tx RPCs via savepoints, and guards /health", () => {
       const totpSettingsSrc = readFileSync(resolve(process.cwd(), "src/components/dashboard/TotpSettings.tsx"), "utf8");
       expect(totpSettingsSrc).not.toContain("api.qrserver.com");
+      expect(totpSettingsSrc).toContain("QRCode.toDataURL");
+      expect(totpSettingsSrc).toContain("maxLength={16}");
+
+      const institutionRouteSrc = readFileSync(resolve(process.cwd(), "src/routes/_authenticated/institution.tsx"), "utf8");
+      expect(institutionRouteSrc).toContain("<TotpSettings");
+
+      const adapterSrc = readFileSync(resolve(process.cwd(), "src/server/db/adapter.ts"), "utf8");
+      expect(adapterSrc).toContain('if (fn !== "set_config" && isTransaction && typeof (sql as any).savepoint === "function")');
 
       const healthSrc = readFileSync(resolve(process.cwd(), "src/routes/health.tsx"), "utf8");
       expect(healthSrc).not.toContain("error: error.message");

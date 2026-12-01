@@ -4,155 +4,521 @@ import { z } from "zod";
 import { authService } from "@/server/auth/auth.service";
 import { getServiceDb } from "@/server/db/adapter";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { OFFICIAL_VERSION, OFFICIAL_CLAUSES, OFFICIAL_NOTE, PREAMBLE, contractFieldsSchema, providerSchema, signatureSchema } from "./official-contract.shared";
-import { sha256, canonicalContract } from "./contract-integrity";
+import { contractRepository } from "@/server/contract/contract.repository";
+import { contractService } from "@/server/contract/contract.service";
+import {
+  DEFAULT_CONTRACT_TEMPLATE,
+  addMonthsIso,
+  contractFieldsSchema,
+  extendedContractFieldsSchema,
+  generateVerificationCode,
+  isProviderReadyForSigning,
+  providerSchema,
+  signatureSchema,
+  type ProviderDetails,
+} from "./official-contract.shared";
+import { canonicalContract, sha256 } from "./contract-integrity";
 import { institutionAdminContext, requirePlatformAdmin } from "./contracts.server";
+import { isDemoInstitutionId, isDemoUserId } from "./demo.shared";
 
-const legalText = [PREAMBLE, ...OFFICIAL_CLAUSES.map(c => `${c.title}\n${c.text}`), OFFICIAL_NOTE].join("\n\n");
+export const listOfficialContracts = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const isPlatform = context.claims.roles.includes("platform_admin");
+    if (isPlatform) {
+      await requirePlatformAdmin(context);
+    }
+    const db = await getServiceDb();
+    const service = contractService(db);
+    return await service.listContractsWithDetails({
+      role: context.claims.role,
+      roles: context.claims.roles,
+      institutionId: context.claims.institution_id,
+    });
+  });
 
-export const listOfficialContracts = createServerFn({ method: "GET" }).middleware([requireSupabaseAuth]).handler(async ({ context }) => {
-  let query = context.supabase
-    .from("official_contracts")
-    .select("*")
-    .order("created_at", { ascending: false })
-    .limit(100);
+export const getContractDefaults = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const db = await getServiceDb();
+    const repo = contractRepository(db);
+    const { settings, profile, institution } = await repo.getDefaultsContext(context.userId);
+    const rawProvider = (settings?.details ?? null) as Partial<ProviderDetails> | null;
+    const providerClean = rawProvider
+      ? {
+          trade_name: rawProvider.trade_name || "Insti DZ",
+          activity: rawProvider.activity || "تطوير وتقديم حلول برمجية ومنصات تعليمية رقمية",
+          address: rawProvider.address || "الجزائر",
+          phone: rawProvider.phone || "",
+          email: rawProvider.email || "",
+          nin: rawProvider.nin || "",
+          nif: rawProvider.nif || "",
+          commercial_register: rawProvider.commercial_register || "",
+          signer_name: rawProvider.signer_name || "",
+          signer_capacity: rawProvider.signer_capacity || "",
+        }
+      : null;
 
-  if (!context.claims.roles.includes("platform_admin")) {
-    if (!context.claims.institution_id) return [];
-    query = query.eq("institution_id", context.claims.institution_id);
-  }
+    const today = new Date().toISOString().slice(0, 10);
+    const nextNumber = await repo.generateNextContractNumber(new Date().getUTCFullYear());
+    const eligibility = institution?.id
+      ? await repo.checkInstitutionEligibility(institution.id)
+      : { eligible: false, hasVerifiedPayment: false, institutionStatus: null };
 
-  const { data, error } = await query;
-  if (error) throw new Error("تعذر جلب العقود.");
-  return data;
-});
+    return {
+      provider: providerClean,
+      providerReady: isProviderReadyForSigning(providerClean),
+      template: rawProvider?.template ?? DEFAULT_CONTRACT_TEMPLATE,
+      nextNumber,
+      institutionId: institution?.id ?? profile?.institution_id ?? null,
+      institutionStatus: institution?.status ?? null,
+      paymentVerified: eligibility.hasVerifiedPayment,
+      fields: {
+        institution_name: institution?.name ?? "",
+        institution_type: institution?.type ?? "مدرسة خاصة",
+        legal_form: "",
+        accreditation_number: institution?.accreditation_number ?? "",
+        address: institution?.address ?? "",
+        wilaya: institution?.wilaya ?? "",
+        commune: institution?.commune ?? "",
+        country: "الجزائر",
+        institution_nif: "",
+        commercial_register: institution?.commercial_register ?? "",
+        manager_name:
+          institution?.legal_representative ||
+          `${profile?.first_name ?? ""} ${profile?.last_name ?? ""}`.trim(),
+        manager_capacity: "المدير العام",
+        manager_phone: institution?.phone ?? profile?.phone ?? "",
+        manager_email: institution?.email ?? profile?.email ?? "",
+        manager_id_number: "",
+        contract_date: today,
+        start_date: today,
+        end_date: addMonthsIso(today, 12),
+        duration_months: 12,
+        subscription_type: "الباقة المؤسسية الشاملة (SaaS)",
+        annual_amount: 9000,
+        payment_method: "الحساب البريدي الجاري (CCP)",
+        signing_place: institution?.wilaya ?? "",
+        contract_notes: "",
+      },
+    };
+  });
 
-export const getContractDefaults = createServerFn({ method: "GET" }).middleware([requireSupabaseAuth]).handler(async ({ context }) => {
-  const [{ data: settings }, { data: profile }] = await Promise.all([
-    context.supabase.from("contract_provider_settings").select("details").eq("id", true).maybeSingle(),
-    context.supabase.from("profiles").select("first_name,last_name,institution_id").eq("id", context.userId).maybeSingle(),
-  ]);
-  const institution = profile?.institution_id ? await context.supabase.from("institutions").select("name,address,commercial_register,legal_representative").eq("id", profile.institution_id).maybeSingle() : null;
-  return { provider: settings?.details ?? null, fields: { institution_name: institution?.data?.name ?? "", address: institution?.data?.address ?? "", commercial_register: institution?.data?.commercial_register ?? "", manager_name: institution?.data?.legal_representative || `${profile?.first_name ?? ""} ${profile?.last_name ?? ""}`.trim() } };
-});
+export const saveProviderDetails = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => providerSchema.parse(input))
+  .handler(async ({ context, data }) => {
+    await requirePlatformAdmin(context);
+    const db = await getServiceDb();
+    const repo = contractRepository(db);
+    await repo.saveProviderSettings(data, context.userId);
+    return { ok: true };
+  });
 
-export const saveProviderDetails = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth]).inputValidator((input: unknown) => providerSchema.parse(input)).handler(async ({ context, data }) => {
-  await requirePlatformAdmin(context);
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  const { error } = await supabaseAdmin.from("contract_provider_settings").upsert({ id: true, details: data, updated_by: context.userId, updated_at: new Date().toISOString() });
-  if (error) throw new Error("تعذر حفظ بيانات مزود الخدمة.");
-  const { error: auditError } = await supabaseAdmin.from("audit_logs").insert({ actor_id: context.userId, actor_role: "platform_admin", action: "provider_details_saved", resource: "contract_provider_settings", result: "success" });
-  if (auditError) throw new Error("تعذر توثيق حفظ البيانات.");
-  return { ok: true };
-});
-
-export const saveOfficialContract = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth]).inputValidator((input: unknown) => z.object({ fields: contractFieldsSchema, id: z.string().uuid().optional(), replaces_id: z.string().uuid().optional() }).strict().parse(input)).handler(async ({ context, data }) => {
-  const institutionId = await institutionAdminContext(context);
-  const { data: profile } = await context.supabase.from("profiles").select("institution_id").eq("id", context.userId).single();
-  if (profile?.institution_id !== institutionId) throw new Error("403 — غير مسموح.");
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  const { data: settings } = await supabaseAdmin.from("contract_provider_settings").select("details").eq("id", true).maybeSingle();
-  if (!settings) throw new Error("لم يستكمل مدير المنصة معلومات مزود الخدمة بعد.");
-  const provider = providerSchema.parse(settings.details);
-  let existing = null;
-  if (data.id) {
-    const result = await context.supabase.from("official_contracts").select("*").eq("id", data.id).maybeSingle();
-    existing = result.data;
-    if (!existing || existing.institution_id !== institutionId) throw new Error("403 — غير مسموح.");
-    if (existing.state !== "draft") throw new Error("لا يمكن تعديل العقد بعد التوقيع.");
-  }
-  if (data.replaces_id) {
-    const { data: old } = await context.supabase.from("official_contracts").select("institution_id,state").eq("id", data.replaces_id).maybeSingle();
-    if (!old || old.institution_id !== institutionId || old.state !== "returned") throw new Error("403 — التصحيح يتطلب إعادة رسمية للعقد.");
-  }
-  const number = existing?.number ?? `SDZ-${new Date().getUTCFullYear()}-${crypto.randomUUID()}`;
-  const record = { number, version: OFFICIAL_VERSION, legal_text: legalText, fields: data.fields, provider: existing?.provider ?? provider };
-  const content_hash = await sha256(canonicalContract(record));
-  const result = existing
-    ? await supabaseAdmin.from("official_contracts").update({ fields: data.fields, content_hash }).eq("id", existing.id).eq("state", "draft").select("id").single()
-    : await supabaseAdmin.from("official_contracts").insert({ ...record, institution_id: institutionId, content_hash, created_by: context.userId, replaces_id: data.replaces_id ?? null }).select("id").single();
-  if (result.error) throw new Error("تعذر الحفظ؛ تحقق من عدم وجود عقد آخر قيد المعالجة.");
-  // The database trigger records creation/field edits in the same transaction.
-  return { id: result.data.id };
-});
-
-export const signOfficialContract = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth]).inputValidator((input: unknown) => signatureSchema.parse(input)).handler(async ({ context, data }) => {
-  const { data: record } = await context.supabase.from("official_contracts").select("*").eq("id", data.id).maybeSingle();
-  if (!record) throw new Error("403 — غير مسموح بالوصول إلى العقد.");
-  const isPlatform = record.state === "awaiting_platform";
-  if (isPlatform) await requirePlatformAdmin(context);
-  else {
+export const saveOfficialContract = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) =>
+    z
+      .object({
+        fields: extendedContractFieldsSchema,
+        id: z.string().uuid().optional(),
+        replaces_id: z.string().uuid().optional(),
+      })
+      .strict()
+      .parse(input),
+  )
+  .handler(async ({ context, data }) => {
     const institutionId = await institutionAdminContext(context);
-    if (institutionId !== record.institution_id) throw new Error("403 — غير مسموح.");
+    if (isDemoInstitutionId(institutionId) || isDemoUserId(context.userId)) {
+      throw new Error("غير مسموح: الحسابات التجريبية ممنوعة من إبرام أو تعديل العقود الرسمية الحقيقية.");
+    }
+
+    const db = await getServiceDb();
+    const { data: profile } = await db
+      .from("profiles")
+      .select("institution_id")
+      .eq("id", context.userId)
+      .single();
+    if (profile?.institution_id !== institutionId) throw new Error("403 — غير مسموح.");
+
+    const service = contractService(db);
+    return await service.saveDraft({
+      institutionId,
+      userId: context.userId,
+      fields: data.fields,
+      id: data.id,
+      replacesId: data.replaces_id,
+    });
+  });
+
+export const recordContractConsent = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) =>
+    z
+      .object({
+        id: z.string().uuid(),
+        expected_hash: z.string().regex(/^[a-f0-9]{64}$/),
+        consent: z.literal(true),
+      })
+      .strict()
+      .parse(input),
+  )
+  .handler(async ({ context, data }) => {
+    const institutionId = await institutionAdminContext(context);
+    if (isDemoInstitutionId(institutionId) || isDemoUserId(context.userId)) {
+      throw new Error("غير مسموح: الحسابات التجريبية ممنوعة من الموافقة على العقود الرسمية.");
+    }
+
+    const db = await getServiceDb();
+    const { data: profile } = await db
+      .from("profiles")
+      .select("first_name, last_name, email, institution_id")
+      .eq("id", context.userId)
+      .single();
+    if (profile?.institution_id !== institutionId) throw new Error("403 — غير مسموح.");
+
+    const actorName =
+      `${profile?.first_name ?? ""} ${profile?.last_name ?? ""}`.trim() || profile?.email || context.userId;
+
+    const service = contractService(db);
+    await service.recordConsent({
+      contractId: data.id,
+      institutionId,
+      actorId: context.userId,
+      actorName,
+      expectedHash: data.expected_hash,
+    });
+
+    return { ok: true };
+  });
+
+async function verifySignerPasswordWithRateLimit(
+  db: Awaited<ReturnType<typeof getServiceDb>>,
+  userId: string,
+  institutionId: string,
+  contractId: string,
+  password: string,
+) {
+  const since = new Date(Date.now() - 15 * 60_000).toISOString();
+  const { count } = await db
+    .from("audit_logs")
+    .select("id", { count: "exact", head: true })
+    .eq("actor_id", userId)
+    .eq("action", "contract_reauth_failed")
+    .gte("created_at", since);
+  if ((count ?? 0) >= 5) {
+    throw new Error("تجاوزت محاولات التحقق؛ حاول بعد 15 دقيقة.");
   }
-  if (!isPlatform) {
-    const { data: signerProfile } = await context.supabase.from("profiles").select("institution_id").eq("id", context.userId).single();
-    if (signerProfile?.institution_id !== record.institution_id) throw new Error("403 — غير مسموح.");
-  }
-  if (!['draft', 'awaiting_platform'].includes(record.state)) throw new Error("لا يمكن إعادة توقيع العقد.");
-  if (record.content_hash !== data.expected_hash || await sha256(canonicalContract(record)) !== record.content_hash) throw new Error("تغير محتوى العقد؛ أعد مراجعته قبل التوقيع.");
-  contractFieldsSchema.parse(record.fields); providerSchema.parse(record.provider);
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  const { data: profile } = await context.supabase.from("profiles").select("first_name,last_name,email").eq("id", context.userId).maybeSingle();
-  const email = profile?.email;
-  if (!email) throw new Error("403 — لا يمكن التحقق من هوية الموقّع.");
-  const { count } = await supabaseAdmin.from("audit_logs").select("id", { count: "exact", head: true }).eq("actor_id", context.userId).eq("action", "contract_reauth_failed").gte("created_at", new Date(Date.now()-15*60_000).toISOString());
-  if ((count ?? 0) >= 5) throw new Error("تجاوزت محاولات التحقق؛ حاول بعد 15 دقيقة.");
+
   try {
-    const authSvc = authService(await getServiceDb());
-    const valid = await authSvc.verifyUserPasswordById(context.userId, data.password);
+    const authSvc = authService(db);
+    const valid = await authSvc.verifyUserPasswordById(userId, password);
     if (!valid) throw new Error("Invalid password");
-  } catch (_authErr) {
-    await supabaseAdmin.from("audit_logs").insert({ actor_id: context.userId, institution_id: record.institution_id, action: "contract_reauth_failed", resource: "official_contract", resource_id: record.id, result: "denied" });
+  } catch {
+    await db.from("audit_logs").insert({
+      actor_id: userId,
+      institution_id: institutionId,
+      action: "contract_reauth_failed",
+      resource: "official_contract",
+      resource_id: contractId,
+      result: "denied",
+    });
     throw new Error("كلمة مرور الحساب غير صحيحة.");
   }
-  const evidence = { actor_id: context.userId, name: `${profile?.first_name ?? ""} ${profile?.last_name ?? ""}`.trim() || email, email, role: isPlatform ? "platform_admin" : "institution_admin", consent: true as const, signed_at: new Date().toISOString(), content_hash: record.content_hash, signature: data.signature, authentication: "password_reverified" };
-  let pdf: string | undefined; let pdfHash: string | undefined;
-  if (isPlatform) {
-    const { buildContractPdf } = await import("./contract-pdf.server");
-    const bytes = await buildContractPdf(record, evidence, new URL(getRequest().url).origin);
-    pdf = Buffer.from(bytes).toString("base64"); pdfHash = await sha256(bytes);
-  }
-  const { error } = await supabaseAdmin.rpc("transition_official_contract", { _id: record.id, _actor: context.userId, _action: isPlatform ? "platform_sign" : "institution_sign", _hash: data.expected_hash, _evidence: evidence, _pdf: pdf, _pdf_hash: pdfHash });
-  if (error) throw new Error("تعذر اعتماد التوقيع؛ أعد فتح العقد للتحقق من حالته.");
-  return { ok: true };
-});
+}
 
-export const returnOfficialContract = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth]).inputValidator((input: unknown) => z.object({ id: z.string().uuid(), note: z.string().trim().min(5).max(1500), expected_hash: z.string().regex(/^[a-f0-9]{64}$/) }).strict().parse(input)).handler(async ({ context, data }) => {
-  await requirePlatformAdmin(context);
-  const { getServiceDb } = await import("@/server/db/adapter");
-  const { contractService } = await import("@/server/contract/contract.service");
-  const db = await getServiceDb();
-  const service = contractService(db);
-  await service.returnForCorrection({
-    contractId: data.id,
-    actorId: context.userId,
-    expectedHash: data.expected_hash,
-    note: data.note,
+export const signOfficialContract = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => signatureSchema.parse(input))
+  .handler(async ({ context, data }) => {
+    const db = await getServiceDb();
+    const repo = contractRepository(db);
+    const service = contractService(db);
+
+    const record = await repo.findContractById(data.id);
+    if (!record) throw new Error("403 — غير مسموح بالوصول إلى العقد.");
+
+    const isPlatformStage = [
+      "awaiting_platform",
+      "awaiting_platform_review",
+      "awaiting_platform_signature",
+    ].includes(record.state);
+    const isInstitutionStage = [
+      "draft",
+      "awaiting_consent",
+      "awaiting_institution_signature",
+    ].includes(record.state);
+
+    if (!isPlatformStage && !isInstitutionStage) {
+      throw new Error("لا يمكن توقيع العقد في حالته الحالية.");
+    }
+
+    if (isPlatformStage) {
+      await requirePlatformAdmin(context);
+    } else {
+      const institutionId = await institutionAdminContext(context);
+      if (isDemoInstitutionId(institutionId) || isDemoUserId(context.userId)) {
+        throw new Error("غير مسموح: الحسابات التجريبية ممنوعة من توقيع العقود الرسمية الحقيقية.");
+      }
+      if (institutionId !== record.institution_id) throw new Error("403 — غير مسموح.");
+      const { data: signerProfile } = await db
+        .from("profiles")
+        .select("institution_id")
+        .eq("id", context.userId)
+        .single();
+      if (signerProfile?.institution_id !== record.institution_id) throw new Error("403 — غير مسموح.");
+    }
+
+    if (
+      record.content_hash !== data.expected_hash ||
+      (await sha256(canonicalContract(record as any))) !== record.content_hash
+    ) {
+      throw new Error("تغير محتوى العقد؛ أعد مراجعته قبل التوقيع.");
+    }
+
+    contractFieldsSchema.parse(record.fields);
+
+    const { data: profile } = await db
+      .from("profiles")
+      .select("first_name, last_name, email")
+      .eq("id", context.userId)
+      .maybeSingle();
+    const email = profile?.email;
+    if (!email) throw new Error("403 — لا يمكن التحقق من هوية الموقّع.");
+
+    await verifySignerPasswordWithRateLimit(
+      db,
+      context.userId,
+      record.institution_id,
+      record.id,
+      data.password,
+    );
+
+    const fieldsObj = (record.fields ?? {}) as Record<string, any>;
+    const providerObj = (record.provider ?? {}) as Record<string, any>;
+    const nowIso = new Date().toISOString();
+    const verificationCode = generateVerificationCode(record.number, record.content_hash);
+
+    const evidence = {
+      actor_id: context.userId,
+      name:
+        data.signer_name?.trim() ||
+        `${profile?.first_name ?? ""} ${profile?.last_name ?? ""}`.trim() ||
+        email,
+      email,
+      role: isPlatformStage ? "platform_admin" : "institution_admin",
+      capacity:
+        data.signer_capacity?.trim() ||
+        (isPlatformStage
+          ? providerObj.signer_capacity || "مدير المنصة"
+          : fieldsObj.manager_capacity || "مدير المؤسسة"),
+      signed_date: data.signed_date || nowIso.slice(0, 10),
+      consent: true as const,
+      signed_at: nowIso,
+      consented_at: nowIso,
+      content_hash: record.content_hash,
+      signature: data.signature,
+      authentication: "password_reverified",
+      ...(isPlatformStage ? { verification_code: verificationCode } : {}),
+    };
+
+    if (isPlatformStage) {
+      // Legacy single-step awaiting_platform builds artifact immediately; new workflow goes to awaiting_final_approval
+      if (record.state === "awaiting_platform") {
+        const { buildContractPdf } = await import("./contract-pdf.server");
+        const bytes = await buildContractPdf(record as any, evidence, new URL(getRequest().url).origin);
+        const pdf = Buffer.from(bytes).toString("base64");
+        const pdfHash = await sha256(bytes);
+        await service.signByPlatform({
+          contractId: record.id,
+          actorId: context.userId,
+          expectedHash: data.expected_hash,
+          evidence,
+          pdfBase64: pdf,
+          pdfHash,
+          targetState: "final",
+        });
+      } else {
+        await service.signByPlatform({
+          contractId: record.id,
+          actorId: context.userId,
+          expectedHash: data.expected_hash,
+          evidence,
+        });
+      }
+      return { ok: true, state: record.state === "awaiting_platform" ? "final" : "awaiting_final_approval" };
+    }
+
+    await service.signByInstitution({
+      contractId: record.id,
+      actorId: context.userId,
+      expectedHash: data.expected_hash,
+      evidence,
+    });
+    return { ok: true, state: "awaiting_platform_review" };
   });
-  return { ok: true };
-});
 
-export const downloadOfficialContract = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth]).inputValidator((input: unknown) => z.object({ id: z.string().uuid() }).strict().parse(input)).handler(async ({ context, data }) => {
-  if (!context.claims.role) throw new Error("403 — غير مسموح.");
-  const { getServiceDb } = await import("@/server/db/adapter");
-  const { contractService } = await import("@/server/contract/contract.service");
-  const db = await getServiceDb();
-  const service = contractService(db);
-  return await service.downloadVerifiedArtifact(data.id, {
-    id: context.userId,
-    role: context.claims.role,
-    institutionId: context.claims.institution_id,
+export const platformContractAction = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) =>
+    z
+      .object({
+        id: z.string().uuid(),
+        action: z.enum([
+          "platform_review",
+          "finalize_approve",
+          "activate",
+          "suspend",
+          "expire",
+          "cancel",
+          "reject",
+          "return",
+          "renew",
+        ]),
+        expected_hash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+        note: z.string().trim().max(1500).optional(),
+        duration_months: z.coerce.number().int().min(1).max(60).optional(),
+      })
+      .strict()
+      .parse(input),
+  )
+  .handler(async ({ context, data }) => {
+    await requirePlatformAdmin(context);
+    const db = await getServiceDb();
+    const service = contractService(db);
+
+    if (data.action === "renew") {
+      return await service.renewContractByPlatform({
+        sourceContractId: data.id,
+        actorId: context.userId,
+        durationMonths: data.duration_months,
+      });
+    }
+
+    if (!data.expected_hash) {
+      throw new Error("بصمة العقد مطلوبة لتنفيذ هذا الإجراء.");
+    }
+
+    switch (data.action) {
+      case "platform_review":
+        await service.markPlatformReview({
+          contractId: data.id,
+          actorId: context.userId,
+          expectedHash: data.expected_hash,
+        });
+        return { ok: true, state: "awaiting_platform_signature" };
+
+      case "finalize_approve":
+        return await service.finalizeAndApprove({
+          contractId: data.id,
+          actorId: context.userId,
+          expectedHash: data.expected_hash,
+          origin: new URL(getRequest().url).origin,
+        });
+
+      case "activate":
+        return await service.activateSubscriptionFromContract({
+          contractId: data.id,
+          actorId: context.userId,
+          expectedHash: data.expected_hash,
+        });
+
+      case "suspend":
+        await service.suspendContract({
+          contractId: data.id,
+          actorId: context.userId,
+          expectedHash: data.expected_hash,
+          note: data.note ?? "",
+        });
+        return { ok: true, state: "suspended" };
+
+      case "expire":
+        await service.expireContract({
+          contractId: data.id,
+          actorId: context.userId,
+          expectedHash: data.expected_hash,
+        });
+        return { ok: true, state: "expired" };
+
+      case "cancel":
+        await service.cancelContract({
+          contractId: data.id,
+          actorId: context.userId,
+          expectedHash: data.expected_hash,
+          note: data.note ?? "",
+        });
+        return { ok: true, state: "cancelled" };
+
+      case "reject":
+        await service.rejectContract({
+          contractId: data.id,
+          actorId: context.userId,
+          expectedHash: data.expected_hash,
+          note: data.note ?? "",
+        });
+        return { ok: true, state: "rejected" };
+
+      case "return":
+        await service.returnForCorrection({
+          contractId: data.id,
+          actorId: context.userId,
+          expectedHash: data.expected_hash,
+          note: data.note ?? "",
+        });
+        return { ok: true, state: "returned" };
+    }
   });
-});
 
-export const listContractAudit = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth]).inputValidator((input: unknown) => z.object({ id: z.string().uuid() }).strict().parse(input)).handler(async ({ context, data }) => {
-  const { data: record } = await context.supabase.from("official_contracts").select("id, institution_id").eq("id",data.id).maybeSingle();
-  if (!record) throw new Error("403 — غير مسموح.");
-  if (!context.claims.roles.includes("platform_admin") && record.institution_id !== context.claims.institution_id) {
-    throw new Error("403 — غير مسموح.");
-  }
-  const { data: events, error } = await context.supabase.from("audit_logs").select("id,action,actor_id,created_at,result").eq("resource","official_contract").eq("resource_id",data.id).order("created_at",{ ascending: true }).limit(100);
-  if (error) throw new Error("تعذر جلب سجل العقد.");
-  return events;
-});
+export const returnOfficialContract = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) =>
+    z
+      .object({
+        id: z.string().uuid(),
+        note: z.string().trim().min(5).max(1500),
+        expected_hash: z.string().regex(/^[a-f0-9]{64}$/),
+      })
+      .strict()
+      .parse(input),
+  )
+  .handler(async ({ context, data }) => {
+    await requirePlatformAdmin(context);
+    const db = await getServiceDb();
+    const service = contractService(db);
+    await service.returnForCorrection({
+      contractId: data.id,
+      actorId: context.userId,
+      expectedHash: data.expected_hash,
+      note: data.note,
+    });
+    return { ok: true };
+  });
+
+export const downloadOfficialContract = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ id: z.string().uuid() }).strict().parse(input))
+  .handler(async ({ context, data }) => {
+    if (!context.claims.role) throw new Error("403 — غير مسموح.");
+    const db = await getServiceDb();
+    const service = contractService(db);
+    return await service.downloadVerifiedArtifact(data.id, {
+      id: context.userId,
+      role: context.claims.role,
+      institutionId: context.claims.institution_id,
+    });
+  });
+
+export const listContractAudit = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ id: z.string().uuid() }).strict().parse(input))
+  .handler(async ({ context, data }) => {
+    const db = await getServiceDb();
+    const service = contractService(db);
+    await service.getContract(data.id, {
+      id: context.userId,
+      role: context.claims.role,
+      institutionId: context.claims.institution_id,
+    });
+    const repo = contractRepository(db);
+    return await repo.listAuditForContract(data.id);
+  });

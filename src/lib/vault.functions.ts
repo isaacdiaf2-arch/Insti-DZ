@@ -32,23 +32,31 @@ export const openReservedConsole = createServerFn({ method: "POST" })
 
     const db = await getServiceDb();
     const attemptKey = `vault:${data.identifier.trim().toLowerCase()}`;
+    const globalAttemptKey = "vault:global";
     const windowMs = LOGIN_LOCKOUT_MINUTES * 60 * 1000;
     const since = new Date(Date.now() - windowMs).toISOString();
 
     let failedCount: number;
+    let globalFailedCount: number;
     try {
-      failedCount = await countFailedLoginAttemptsSafe(db, attemptKey, since);
+      [failedCount, globalFailedCount] = await Promise.all([
+        countFailedLoginAttemptsSafe(db, attemptKey, since),
+        countFailedLoginAttemptsSafe(db, globalAttemptKey, since),
+      ]);
     } catch {
       throw new Error("تعذر التحقق من حد المحاولات مؤقتًا. حاول بعد قليل.");
     }
 
-    if (failedCount >= MAX_LOGIN_ATTEMPTS) {
+    if (failedCount >= MAX_LOGIN_ATTEMPTS || globalFailedCount >= MAX_LOGIN_ATTEMPTS * 3) {
       throw new Error("تم تجاوز الحد المسموح من المحاولات الفاشلة. حاول بعد قليل.");
     }
 
     const credentialsValid = verifyPlatformConsoleCredentials(data.identifier, data.passcode);
     if (!credentialsValid) {
-      await recordServerLoginAttempt(db, attemptKey, false).catch(() => {});
+      await Promise.all([
+        recordServerLoginAttempt(db, attemptKey, false).catch(() => {}),
+        recordServerLoginAttempt(db, globalAttemptKey, false).catch(() => {}),
+      ]);
       return {
         ok: false as const,
         requiresTotp: false as const,

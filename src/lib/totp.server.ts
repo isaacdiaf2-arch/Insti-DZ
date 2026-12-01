@@ -1,7 +1,7 @@
 import { matchesTotpWindow } from "./totp.functions";
 
 /**
- * Verifies a 6-digit TOTP code OR a single-use backup code during 2FA login.
+ * Verifies a 6-digit TOTP code OR a single-use backup code during 2FA login / step-up.
  * Decrypts AES-256-GCM stored secrets and removes any consumed backup code from DB.
  */
 export async function verifyTotpOrBackupCode(
@@ -39,8 +39,13 @@ export async function verifyTotpOrBackupCode(
     return { required: false, verified: true };
   }
 
-  const normalizedCode = submittedCode.trim().toLowerCase();
-  const decryptedBase32 = decryptSensitiveValue(profile.totp_secret, resolvedSecret);
+  const normalizedCode = submittedCode.replace(/\s+/g, "").toLowerCase();
+  let decryptedBase32: string;
+  try {
+    decryptedBase32 = decryptSensitiveValue(profile.totp_secret, resolvedSecret);
+  } catch {
+    throw new Error("تعذر قراءة مفتاح المصادقة الثنائية. يرجى التواصل مع الإدارة لإعادة تهيئته.");
+  }
 
   if (await matchesTotpWindow(decryptedBase32, normalizedCode)) {
     return { required: true, verified: true };
@@ -58,21 +63,27 @@ export async function verifyTotpOrBackupCode(
     if (matchIndex !== -1) {
       const remaining = storedCodes.filter((_, idx) => idx !== matchIndex);
       if (db?.drizzle) {
-        const { error: updErr } = await db.rpc("auth_update_totp_backup_codes", {
+        let { error: updErr } = await db.rpc("auth_update_totp_backup_codes", {
           _user_id: userId,
           _backup_codes: remaining,
         });
         if (updErr && (updErr.code === "42883" || /does not exist/i.test(String(updErr.message ?? "")))) {
-          await db
+          ({ error: updErr } = await db
             .from("profiles")
             .update({ totp_backup_codes: remaining })
-            .eq("id", userId);
+            .eq("id", userId));
+        }
+        if (updErr) {
+          throw new Error("تعذر تحديث أكواد الاستعادة الاحتياطية.");
         }
       } else {
-        await db
+        const { error: updErr } = await db
           .from("profiles")
           .update({ totp_backup_codes: remaining })
           .eq("id", userId);
+        if (updErr) {
+          throw new Error("تعذر تحديث أكواد الاستعادة الاحتياطية.");
+        }
       }
       return { required: true, verified: true };
     }

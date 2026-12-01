@@ -12,7 +12,7 @@ import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp
 import { SiteHeader } from "@/components/site/SiteHeader";
 import { SiteFooter } from "@/components/site/SiteFooter";
 import { useServerFn } from "@tanstack/react-start";
-import { startDemoSession } from "@/lib/demo.functions";
+import { startDemoSession, getDemoModeStatus } from "@/lib/demo.functions";
 import { DEMO_ACCOUNTS, type DemoRoleKey } from "@/lib/demo.shared";
 import { checkLoginRateLimit } from "@/lib/rate-limit.functions";
 import { completeTotpLogin, loginWithCredentials } from "@/lib/auth.functions";
@@ -22,6 +22,13 @@ export const Route = createFileRoute("/auth")({
     redirect: z.string().optional(),
     blocked: z.enum(["expired", "suspended"]).optional(),
   }),
+  loader: async () => {
+    try {
+      return await getDemoModeStatus();
+    } catch {
+      return { enabled: true };
+    }
+  },
   head: () => ({
     meta: [
       { title: "تسجيل الدخول | Insti DZ" },
@@ -67,7 +74,9 @@ function AuthPage() {
       : "تم إيقاف مؤسستك. تواصل مع إدارة المنصة لإعادة التفعيل."
     : null;
 
-  const showDemoAccounts = import.meta.env.VITE_ENABLE_DEMO_MODE !== "false";
+  const demoStatus = Route.useLoaderData();
+  const showDemoAccounts =
+    import.meta.env.VITE_ENABLE_DEMO_MODE !== "false" && (demoStatus?.enabled ?? true);
 
   const rawRedirect = search.redirect;
   const destination =
@@ -127,6 +136,7 @@ function AuthPage() {
       const result = await loginWithCredentials({ data: { email: identifier, password } });
       if (result?.requiresTotp && result.challengeToken) {
         setChallengeToken(result.challengeToken);
+        setTotpCode("");
         setStep("totp");
         setLoading(false);
         return;
@@ -206,8 +216,8 @@ function AuthPage() {
             <form className="mt-8 space-y-5" onSubmit={handleTotpSubmit}>
               <div className="flex justify-center">
                 <InputOTP
-                  maxLength={8}
-                  value={totpCode}
+                  maxLength={6}
+                  value={/^\d*$/.test(totpCode) ? totpCode : ""}
                   onChange={setTotpCode}
                   dir="ltr"
                 >
@@ -225,9 +235,10 @@ function AuthPage() {
                 <Input
                   id="backup-code-input"
                   dir="ltr"
+                  maxLength={16}
                   value={totpCode}
-                  onChange={(e) => setTotpCode(e.target.value.trim())}
-                  placeholder="000000"
+                  onChange={(e) => setTotpCode(e.target.value.replace(/\s+/g, ""))}
+                  placeholder="مثال: a1b2c3d4"
                   className="text-center font-mono"
                 />
               </div>

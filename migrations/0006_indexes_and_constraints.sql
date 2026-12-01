@@ -68,7 +68,9 @@ END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS profiles_email_unique ON public.profiles (lower(email));
 CREATE UNIQUE INDEX IF NOT EXISTS profiles_phone_unique ON public.profiles (phone) WHERE phone IS NOT NULL AND phone <> '';
 CREATE UNIQUE INDEX IF NOT EXISTS rooms_unique_name ON public.rooms (institution_id, lower(name));
-CREATE UNIQUE INDEX IF NOT EXISTS official_contract_open_unique ON public.official_contracts (institution_id) WHERE state IN ('draft', 'awaiting_platform');
+CREATE UNIQUE INDEX IF NOT EXISTS official_contracts_number_unique ON public.official_contracts (number);
+DROP INDEX IF EXISTS public.official_contract_open_unique;
+CREATE UNIQUE INDEX IF NOT EXISTS official_contract_open_unique ON public.official_contracts (institution_id) WHERE state IN ('draft', 'awaiting_consent', 'awaiting_institution_signature', 'awaiting_platform', 'awaiting_platform_review', 'awaiting_platform_signature', 'awaiting_final_approval');
 
 -- 2. Anti-Conflict Schedule Indexes
 CREATE UNIQUE INDEX IF NOT EXISTS schedules_no_class_conflict ON public.schedules (institution_id, class_id, day_of_week, start_time) WHERE archived = false;

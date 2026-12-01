@@ -135,12 +135,21 @@ export interface SystemHealthPayload {
   };
 }
 
+export interface AdminOfficialContractSummaryRow {
+  id: string;
+  number: string;
+  state: string;
+  institution_id: string;
+  created_at?: string;
+}
+
 export interface AdminDashboardPayload {
   institutions: AdminInstitutionRow[];
   payments: AdminPaymentRow[];
   profiles: AdminProfileRow[];
   roles: AdminRoleRow[];
   contracts: AdminContractRow[];
+  officialContracts?: AdminOfficialContractSummaryRow[];
   events: AdminEventRow[];
   support: AdminSupportRow[];
   resets: AdminResetRow[];

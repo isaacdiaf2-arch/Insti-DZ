@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { isDemoInstitutionId, isDemoUserId } from "@/lib/demo.shared";
 
 export const SUBSCRIPTION_AMOUNT = 9000;
 
@@ -33,6 +34,9 @@ export const submitPaymentProof = createServerFn({ method: "POST" })
       .maybeSingle();
     if (!role?.institution_id) throw new Error("غير مسموح: هذه العملية لمدير المؤسسة فقط.");
     const institutionId = role.institution_id as string;
+    if (isDemoInstitutionId(institutionId) || isDemoUserId(context.userId)) {
+      throw new Error("غير مسموح: الحسابات التجريبية ممنوعة من تنفيذ عمليات مالية حقيقية.");
+    }
 
     const { data: existing } = await supabaseAdmin
       .from("payments")

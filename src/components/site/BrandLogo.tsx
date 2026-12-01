@@ -98,6 +98,9 @@ export function BrandLogo(_props?: {
       toast.success("مرحبًا بك في لوحة تحكم مدير المنصة.");
       navigate({ to: "/admin", replace: true });
     } catch (err) {
+      if (challengeToken) {
+        setTotpCode("");
+      }
       toast.error(err instanceof Error ? err.message : "تعذّر الدخول.");
     } finally {
       setBusy(false);
@@ -173,23 +176,40 @@ export function BrandLogo(_props?: {
               </>
             ) : (
               <div className="grid gap-2">
-                <Label htmlFor="unlock-totp">رمز التحقق الثنائي (6 أرقام أو رمز استرداد)</Label>
+                <Label htmlFor="unlock-totp">رمز التحقق الثنائي (6 أرقام أو كود استعادة)</Label>
                 <Input
                   id="unlock-totp"
                   type="text"
-                  inputMode="numeric"
+                  inputMode="text"
+                  maxLength={16}
                   autoComplete="one-time-code"
                   dir="ltr"
+                  placeholder="000000"
+                  className="text-center font-mono tracking-wider"
                   autoFocus
                   required
                   value={totpCode}
-                  onChange={(e) => setTotpCode(e.target.value)}
+                  onChange={(e) => setTotpCode(e.target.value.replace(/\s+/g, ""))}
                 />
               </div>
             )}
-            <Button type="submit" className="w-full" disabled={busy}>
-              {busy ? "جارٍ التحقق…" : challengeToken ? "تأكيد الدخول" : "دخول"}
-            </Button>
+            <div className="flex gap-2">
+              {challengeToken && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setChallengeToken(null);
+                    setTotpCode("");
+                  }}
+                >
+                  العودة
+                </Button>
+              )}
+              <Button type="submit" className="flex-1" disabled={busy || (Boolean(challengeToken) && totpCode.trim().length < 6)}>
+                {busy ? "جارٍ التحقق…" : challengeToken ? "تأكيد الدخول" : "دخول"}
+              </Button>
+            </div>
           </form>
         </DialogContent>
       </Dialog>

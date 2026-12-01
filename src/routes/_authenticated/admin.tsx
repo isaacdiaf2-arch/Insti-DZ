@@ -1,4 +1,4 @@
-import { createFileRoute, Link, redirect } from "@tanstack/react-router";
+import { createFileRoute, Link, redirect, useRouter } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -30,6 +30,7 @@ import {
   Wallet,
   ReceiptText,
   LockKeyhole,
+  Loader2,
 } from "lucide-react";
 
 import { toast } from "sonner";
@@ -146,6 +147,8 @@ function AdminDashboard() {
   const [userQuery, setUserQuery] = useState("");
   const [userRole, setUserRole] = useState<string>("all");
   const [payFilter, setPayFilter] = useState<string>("all");
+  const [holdingBackupAck, setHoldingBackupAck] = useState(false);
+  const router = useRouter();
   const queryClient = useQueryClient();
 
   const account = useAccount();
@@ -287,8 +290,16 @@ function AdminDashboard() {
     onError: (e: Error) => toast.error(e.message),
   });
 
+  const officialContractList = useMemo(() => adminData.data?.officialContracts ?? [], [adminData.data?.officialContracts]);
+
   const pendingPaymentsCount = pays.filter((p) => p.status === "pending").length;
-  const awaitingContractsCount = contractList.filter((c) => c.status === "awaiting_platform").length;
+  const awaitingOfficialCount = officialContractList.filter((c) =>
+    ["awaiting_platform", "awaiting_platform_review", "awaiting_platform_signature", "awaiting_final_approval"].includes(c.state),
+  ).length;
+  const awaitingContractsCount =
+    awaitingOfficialCount > 0
+      ? awaitingOfficialCount
+      : contractList.filter((c) => c.status === "awaiting_platform").length;
   const pendingInstCount = list.filter((i) => i.status === "pending").length;
   const pendingTrialsCount = trialList.filter((t) => t.status === "pending").length;
   const pendingResetsCount = resets.filter((r) => r.status === "pending").length;
@@ -420,7 +431,12 @@ function AdminDashboard() {
       searchHits={searchHits}
       onSelectSearchHit={handleSelectSearchHit}
     >
-      {!account.isLoading && account.data?.user && !totpEnabled ? (
+      {account.isLoading ? (
+        <div className="flex min-h-[40vh] items-center justify-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="h-5 w-5 animate-spin text-primary" />
+          <span>جارٍ التحقق من حالة الحساب والأمان…</span>
+        </div>
+      ) : account.data?.user && (!totpEnabled || holdingBackupAck) ? (
         <div className="space-y-4">
           <div className="card-soft border-warning/40 bg-warning-soft/40 p-5">
             <h2 className="font-display text-lg font-extrabold">
@@ -431,7 +447,16 @@ function AdminDashboard() {
               تفعيل المصادقة الثنائية (TOTP) على حسابك.
             </p>
           </div>
-          <TotpSettings />
+          <TotpSettings
+            isMandatoryGate
+            onEnrollmentConfirmed={() => setHoldingBackupAck(true)}
+            onContinue={async () => {
+              setHoldingBackupAck(false);
+              await queryClient.invalidateQueries({ queryKey: ["account"] });
+              await queryClient.invalidateQueries({ queryKey: ["admin"] });
+              await router.invalidate();
+            }}
+          />
         </div>
       ) : (
         <>

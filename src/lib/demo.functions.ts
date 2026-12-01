@@ -6,6 +6,10 @@ export function isDemoModeAllowed(): boolean {
   return process.env.ENABLE_DEMO_MODE !== "false";
 }
 
+export const getDemoModeStatus = createServerFn({ method: "GET" }).handler(async () => ({
+  enabled: isDemoModeAllowed(),
+}));
+
 /**
  * Provisions (idempotently) the isolated demo institution and its three role accounts,
  * then authenticates the requested role through the real authService + session store

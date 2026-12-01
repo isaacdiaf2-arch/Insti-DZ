@@ -1027,26 +1027,26 @@ function createPostgresDbClient(drizzleDb: DrizzleDb, sql: PostgresSql, isTransa
     sql,
     from: (table: string) => new PostgresQueryBuilder(table, sql, isTransaction),
     rpc: async (fn: string, args: Record<string, any> = {}): Promise<QueryResult<any>> => {
-      try {
+      const executeRpcWithSql = async (rpcSql: PostgresSql): Promise<QueryResult<any>> => {
         switch (fn) {
           case "set_config": {
-            const rows = await sql`SELECT set_config(${String(args.setting)}, ${String(args.value)}, ${Boolean(args.is_local ?? true)}) AS value`;
+            const rows = await rpcSql`SELECT set_config(${String(args.setting)}, ${String(args.value)}, ${Boolean(args.is_local ?? true)}) AS value`;
             return { data: rows[0]?.value ?? null, error: null };
           }
           case "has_role": {
-            const rows = await sql`SELECT public.has_role(${args._user_id}::uuid, ${args._role}::public.app_role) AS result`;
+            const rows = await rpcSql`SELECT public.has_role(${args._user_id}::uuid, ${args._role}::public.app_role) AS result`;
             return { data: Boolean(rows[0]?.result), error: null };
           }
           case "expire_subscriptions": {
-            const rows = await sql`SELECT * FROM public.expire_subscriptions()`;
+            const rows = await rpcSql`SELECT * FROM public.expire_subscriptions()`;
             return { data: rows, error: null };
           }
           case "generate_installation_id": {
-            const rows = await sql`SELECT public.generate_installation_id() AS result`;
+            const rows = await rpcSql`SELECT public.generate_installation_id() AS result`;
             return { data: rows[0]?.result ?? null, error: null };
           }
           case "verify_license": {
-            const rows = await sql`SELECT public.verify_license(${args._institution_id}::uuid, ${args._license_key}::text, ${args._installation_id ?? null}::text) AS result`;
+            const rows = await rpcSql`SELECT public.verify_license(${args._institution_id}::uuid, ${args._license_key}::text, ${args._installation_id ?? null}::text) AS result`;
             return { data: rows[0]?.result ?? null, error: null };
           }
           case "transition_official_contract": {
@@ -1066,62 +1066,69 @@ function createPostgresDbClient(drizzleDb: DrizzleDb, sql: PostgresSql, isTransa
               `;
             };
 
-            if (isTransaction && typeof (sql as any).savepoint === "function") {
-              await (sql as any).savepoint(runTransition);
-            } else if (typeof (sql as any).begin === "function") {
-              await (sql as any).begin(runTransition);
+            if (isTransaction) {
+              await runTransition(rpcSql);
+            } else if (typeof (rpcSql as any).begin === "function") {
+              await (rpcSql as any).begin(runTransition);
             } else {
-              await runTransition(sql);
+              await runTransition(rpcSql);
             }
             return { data: null, error: null };
           }
           case "count_recent_trial_requests": {
-            const rows = await sql`SELECT public.count_recent_trial_requests(${String(args._email)}::text, ${String(args._since)}::timestamptz) AS count`;
+            const rows = await rpcSql`SELECT public.count_recent_trial_requests(${String(args._email)}::text, ${String(args._since)}::timestamptz) AS count`;
             return { data: Number(rows[0]?.count ?? 0), error: null };
           }
           case "count_recent_support_messages": {
-            const rows = await sql`SELECT public.count_recent_support_messages(${String(args._email)}::text, ${String(args._since)}::timestamptz) AS count`;
+            const rows = await rpcSql`SELECT public.count_recent_support_messages(${String(args._email)}::text, ${String(args._since)}::timestamptz) AS count`;
             return { data: Number(rows[0]?.count ?? 0), error: null };
           }
           case "count_recent_failed_logins": {
-            const rows = await sql`SELECT public.count_recent_failed_logins(${String(args._identifier)}::text, ${String(args._since)}::timestamptz) AS count`;
+            const rows = await rpcSql`SELECT public.count_recent_failed_logins(${String(args._identifier)}::text, ${String(args._since)}::timestamptz) AS count`;
             return { data: Number(rows[0]?.count ?? 0), error: null };
           }
           case "auth_lookup_by_email": {
-            const rows = await sql`SELECT * FROM public.auth_lookup_by_email(${String(args._email)}::text)`;
+            const rows = await rpcSql`SELECT * FROM public.auth_lookup_by_email(${String(args._email)}::text)`;
             return { data: rows[0] ?? null, error: null };
           }
           case "auth_lookup_by_id": {
-            const rows = await sql`SELECT * FROM public.auth_lookup_by_id(${args._user_id}::uuid)`;
+            const rows = await rpcSql`SELECT * FROM public.auth_lookup_by_id(${args._user_id}::uuid)`;
             return { data: rows[0] ?? null, error: null };
           }
           case "auth_update_password_hash": {
-            const rows = await sql`SELECT public.auth_update_password_hash(${args._user_id}::uuid, ${String(args._password_hash)}::text) AS id`;
+            const rows = await rpcSql`SELECT public.auth_update_password_hash(${args._user_id}::uuid, ${String(args._password_hash)}::text) AS id`;
             return { data: rows[0]?.id ?? null, error: null };
           }
           case "auth_get_totp_record": {
-            const rows = await sql`SELECT * FROM public.auth_get_totp_record(${args._user_id}::uuid)`;
+            const rows = await rpcSql`SELECT * FROM public.auth_get_totp_record(${args._user_id}::uuid)`;
             return { data: rows[0] ?? null, error: null };
           }
           case "auth_set_totp_secret": {
-            await sql`SELECT public.auth_set_totp_secret(${args._user_id}::uuid, ${String(args._totp_secret)}::text)`;
+            await rpcSql`SELECT public.auth_set_totp_secret(${args._user_id}::uuid, ${String(args._totp_secret)}::text)`;
             return { data: null, error: null };
           }
           case "auth_enable_totp": {
-            await sql`SELECT public.auth_enable_totp(${args._user_id}::uuid, ${args._backup_codes}::text[])`;
+            await rpcSql`SELECT public.auth_enable_totp(${args._user_id}::uuid, ${args._backup_codes}::text[])`;
             return { data: null, error: null };
           }
           case "auth_update_totp_backup_codes": {
-            await sql`SELECT public.auth_update_totp_backup_codes(${args._user_id}::uuid, ${args._backup_codes}::text[])`;
+            await rpcSql`SELECT public.auth_update_totp_backup_codes(${args._user_id}::uuid, ${args._backup_codes}::text[])`;
             return { data: null, error: null };
           }
           case "auth_disable_totp": {
-            await sql`SELECT public.auth_disable_totp(${args._user_id}::uuid)`;
+            await rpcSql`SELECT public.auth_disable_totp(${args._user_id}::uuid)`;
             return { data: null, error: null };
           }
           default:
             return { data: null, error: { message: `[Database] Unknown RPC function: ${fn}` } };
         }
+      };
+
+      try {
+        if (fn !== "set_config" && isTransaction && typeof (sql as any).savepoint === "function") {
+          return await (sql as any).savepoint((spSql: PostgresSql) => executeRpcWithSql(spSql));
+        }
+        return await executeRpcWithSql(sql);
       } catch (err: any) {
         return { data: null, error: toDbError(err) };
       }

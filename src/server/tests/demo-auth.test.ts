@@ -1,6 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { DEMO_ACCOUNTS, DEMO_INSTITUTION_EMAIL, DEMO_ROLE_HOME, type DemoRoleKey } from "@/lib/demo.shared";
+import {
+  DEMO_ACCOUNT_IDS,
+  DEMO_ACCOUNTS,
+  DEMO_INSTITUTION_EMAIL,
+  DEMO_INSTITUTION_ID,
+  DEMO_ROLE_HOME,
+  isDemoInstitutionId,
+  isDemoUserId,
+  type DemoRoleKey,
+} from "@/lib/demo.shared";
 import { isDemoModeAllowed } from "@/lib/demo.functions";
 import { ensureDemoEnvironment } from "@/server/demo/demo.service";
 import { authService } from "@/server/auth/auth.service";
@@ -270,6 +279,19 @@ describe("Demo Accounts Authentication, Idempotent Provisioning & RBAC", () => {
       if (prevDemo !== undefined) process.env.ENABLE_DEMO_MODE = prevDemo;
       else delete process.env.ENABLE_DEMO_MODE;
     }
+  });
+
+  it("identifies reserved demo institution and user UUIDs strictly", () => {
+    expect(isDemoInstitutionId(DEMO_INSTITUTION_ID)).toBe(true);
+    expect(isDemoInstitutionId(DEMO_INSTITUTION_ID.toUpperCase())).toBe(true);
+    expect(isDemoInstitutionId("99999999-9999-9999-9999-999999999999")).toBe(false);
+    expect(isDemoInstitutionId(null)).toBe(false);
+
+    for (const id of Object.values(DEMO_ACCOUNT_IDS)) {
+      expect(isDemoUserId(id)).toBe(true);
+    }
+    expect(isDemoUserId("99999999-9999-9999-9999-999999999999")).toBe(false);
+    expect(isDemoUserId(undefined)).toBe(false);
   });
 
   it("provisions isolated demo institution, accounts, academic graph, and authenticates each role cleanly", async () => {

@@ -69,9 +69,10 @@ export const submitTrialRequest = createServerFn({ method: "POST" })
       return { ok: false as const, message: "تم إرسال عدة طلبات مؤخرًا، حاول لاحقًا." };
     }
 
+    const normalizedEmail = data.email.trim().toLowerCase();
     const { error } = await supabaseAdmin.from("trial_requests").insert({
       institution_name: data.institutionName,
-      email: data.email,
+      email: normalizedEmail,
       phone: data.phone,
       motivation: data.motivation,
     });
@@ -108,6 +109,7 @@ export const submitSupportMessage = createServerFn({ method: "POST" })
       return { ok: false as const, message: "تم إرسال عدة رسائل مؤخرًا، حاول لاحقًا." };
     }
 
+    const normalizedEmail = data.email.trim().toLowerCase();
     const { error } = await supabaseAdmin.from("support_messages").insert({
       first_name: data.firstName,
       last_name: data.lastName,
@@ -116,7 +118,7 @@ export const submitSupportMessage = createServerFn({ method: "POST" })
       commune: data.commune || null,
       address: data.address || null,
       phone: data.phone,
-      email: data.email,
+      email: normalizedEmail,
       message: data.message,
     });
     if (error) throw new Error(error.message);

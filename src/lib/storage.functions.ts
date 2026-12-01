@@ -7,6 +7,7 @@ import {
   DEFAULT_MAX_FILE_SIZE,
 } from "@/server/storage/storage.adapter";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { isDemoInstitutionId } from "@/lib/demo.shared";
 
 export const ALLOWED_STORAGE_BUCKETS = new Set([
   "payment-proofs",
@@ -44,6 +45,9 @@ export function assertStorageBucketAccess(
   if (bucket === "payment-proofs") {
     if (!isInstAdmin) {
       throw new Error("غير مصرح: الوصول إلى وصولات الدفع مخصص لمدير المؤسسة أو مدير المنصة فقط.");
+    }
+    if (operation === "upload" && isDemoInstitutionId(claims.institution_id)) {
+      throw new Error("غير مسموح: الحسابات التجريبية ممنوعة من رفع وصولات دفع مالية حقيقية.");
     }
     return;
   }

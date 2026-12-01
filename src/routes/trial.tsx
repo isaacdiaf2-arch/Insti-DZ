@@ -12,11 +12,18 @@ import { SiteHeader } from "@/components/site/SiteHeader";
 import { SiteFooter } from "@/components/site/SiteFooter";
 import { submitTrialRequest } from "@/lib/inbound.functions";
 import { trialRequestSchema } from "@/lib/inbound.shared";
-import { startDemoSession } from "@/lib/demo.functions";
+import { startDemoSession, getDemoModeStatus } from "@/lib/demo.functions";
 import { DEMO_ACCOUNTS, type DemoRoleKey } from "@/lib/demo.shared";
 import { persistSessionToken } from "@/lib/account";
 
 export const Route = createFileRoute("/trial")({
+  loader: async () => {
+    try {
+      return await getDemoModeStatus();
+    } catch {
+      return { enabled: true };
+    }
+  },
   head: () => ({
     meta: [
       { title: "طلب تجربة مجانية 24 ساعة | Insti DZ" },
@@ -46,7 +53,9 @@ function TrialPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [demoBusy, setDemoBusy] = useState<DemoRoleKey | null>(null);
-  const showDemoAccounts = import.meta.env.VITE_ENABLE_DEMO_MODE !== "false";
+  const demoStatus = Route.useLoaderData();
+  const showDemoAccounts =
+    import.meta.env.VITE_ENABLE_DEMO_MODE !== "false" && (demoStatus?.enabled ?? true);
 
   async function enterTrial(role: DemoRoleKey) {
     setDemoBusy(role);

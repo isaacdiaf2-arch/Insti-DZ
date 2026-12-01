@@ -182,30 +182,35 @@ $$;
 CREATE OR REPLACE FUNCTION public.guard_official_contract()
 RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
 BEGIN
-  IF TG_OP = 'DELETE' THEN 
-    RAISE EXCEPTION 'Official contract records cannot be deleted'; 
-  END IF;
-  
-  IF OLD.state IN ('final','returned') THEN 
-    RAISE EXCEPTION 'Contract revision is immutable'; 
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'Official contract records cannot be deleted';
   END IF;
 
-  -- Guard fixed metadata and legal text against direct modification
-  IF NEW.institution_id IS DISTINCT FROM OLD.institution_id 
-     OR NEW.number IS DISTINCT FROM OLD.number 
-     OR NEW.version IS DISTINCT FROM OLD.version 
-     OR NEW.legal_text IS DISTINCT FROM OLD.legal_text 
-     OR NEW.provider IS DISTINCT FROM OLD.provider 
-     OR NEW.created_by IS DISTINCT FROM OLD.created_by 
-     OR NEW.created_at IS DISTINCT FROM OLD.created_at 
+  IF OLD.state IN ('returned', 'rejected', 'cancelled', 'expired') THEN
+    RAISE EXCEPTION 'Contract revision is immutable';
+  END IF;
+
+  -- Guard fixed metadata against modification, and freeze legal_text/provider once past draft
+  IF NEW.institution_id IS DISTINCT FROM OLD.institution_id
+     OR NEW.number IS DISTINCT FROM OLD.number
+     OR NEW.version IS DISTINCT FROM OLD.version
+     OR NEW.created_by IS DISTINCT FROM OLD.created_by
+     OR NEW.created_at IS DISTINCT FROM OLD.created_at
      OR NEW.replaces_id IS DISTINCT FROM OLD.replaces_id THEN
+    RAISE EXCEPTION 'Fixed contract content cannot change';
+  END IF;
+
+  IF (OLD.state <> 'draft' OR NEW.state <> 'draft' OR OLD.institution_evidence IS NOT NULL) AND (
+    NEW.legal_text IS DISTINCT FROM OLD.legal_text
+    OR NEW.provider IS DISTINCT FROM OLD.provider
+  ) THEN
     RAISE EXCEPTION 'Fixed contract content cannot change';
   END IF;
 
   -- First signature irrevocably freezes contract fields, hash, and institution evidence
   IF OLD.institution_evidence IS NOT NULL AND (
-    NEW.fields IS DISTINCT FROM OLD.fields 
-    OR NEW.content_hash IS DISTINCT FROM OLD.content_hash 
+    NEW.fields IS DISTINCT FROM OLD.fields
+    OR NEW.content_hash IS DISTINCT FROM OLD.content_hash
     OR NEW.institution_evidence IS DISTINCT FROM OLD.institution_evidence
   ) THEN
     RAISE EXCEPTION 'First signature freezes all contract data and institution evidence';
@@ -218,24 +223,38 @@ BEGIN
 
   -- Valid state machine transitions
   IF NOT (
-    (OLD.state = 'draft' AND NEW.state IN ('draft','awaiting_platform')) 
-    OR (OLD.state = 'awaiting_platform' AND NEW.state IN ('final','returned'))
+    (OLD.state = 'draft' AND NEW.state IN ('draft', 'awaiting_consent', 'awaiting_institution_signature', 'awaiting_platform', 'awaiting_platform_review', 'cancelled'))
+    OR (OLD.state = 'awaiting_consent' AND NEW.state IN ('draft', 'awaiting_consent', 'awaiting_institution_signature', 'awaiting_platform_review', 'cancelled'))
+    OR (OLD.state = 'awaiting_institution_signature' AND NEW.state IN ('draft', 'awaiting_institution_signature', 'awaiting_platform_review', 'awaiting_platform', 'cancelled'))
+    OR (OLD.state IN ('awaiting_platform', 'awaiting_platform_review') AND NEW.state IN ('awaiting_platform_signature', 'awaiting_final_approval', 'final', 'returned', 'rejected', 'cancelled'))
+    OR (OLD.state = 'awaiting_platform_signature' AND NEW.state IN ('awaiting_final_approval', 'returned', 'rejected', 'cancelled'))
+    OR (OLD.state = 'awaiting_final_approval' AND NEW.state IN ('approved', 'active', 'final', 'returned', 'rejected', 'cancelled'))
+    OR (OLD.state IN ('approved', 'final') AND NEW.state IN ('active', 'suspended', 'expired', 'cancelled'))
+    OR (OLD.state = 'active' AND NEW.state IN ('suspended', 'expired'))
+    OR (OLD.state = 'suspended' AND NEW.state IN ('active', 'expired', 'cancelled'))
   ) THEN
     RAISE EXCEPTION 'Invalid contract transition from % to %', OLD.state, NEW.state;
   END IF;
 
-  IF NEW.state = 'awaiting_platform' AND NEW.institution_evidence IS NULL THEN 
-    RAISE EXCEPTION 'Missing first signature'; 
+  IF NEW.state IN ('awaiting_platform', 'awaiting_platform_review', 'awaiting_platform_signature', 'awaiting_final_approval', 'approved', 'active', 'final')
+     AND NEW.institution_evidence IS NULL THEN
+    RAISE EXCEPTION 'Missing first signature';
   END IF;
 
-  IF NEW.state = 'returned' AND length(trim(coalesce(NEW.correction_note, ''))) < 5 THEN
-    RAISE EXCEPTION 'Correction note is required when returning a contract for revisions';
+  IF NEW.state IN ('awaiting_final_approval', 'approved', 'active', 'final')
+     AND NEW.platform_evidence IS NULL THEN
+    RAISE EXCEPTION 'Missing platform signature';
+  END IF;
+
+  IF NEW.state IN ('returned', 'rejected', 'suspended', 'cancelled')
+     AND length(trim(coalesce(NEW.correction_note, ''))) < 5 THEN
+    RAISE EXCEPTION 'Reason note (min 5 chars) is required for state %', NEW.state;
   END IF;
 
   -- Finalization strictly requires both signatures AND an authoritative artifact
-  IF NEW.state = 'final' THEN
-    IF NEW.institution_evidence IS NULL OR NEW.platform_evidence IS NULL THEN 
-      RAISE EXCEPTION 'Both signatures required for contract finalization'; 
+  IF NEW.state IN ('approved', 'active', 'final') THEN
+    IF NEW.institution_evidence IS NULL OR NEW.platform_evidence IS NULL THEN
+      RAISE EXCEPTION 'Both signatures required for contract finalization';
     END IF;
     IF NOT EXISTS (
       SELECT 1 FROM public.contract_artifacts a WHERE a.contract_id = NEW.id
@@ -263,12 +282,10 @@ BEGIN
   END IF;
 
   IF TG_OP = 'INSERT' THEN
-    -- 1. Validate SHA-256 format (must be exactly 64 lowercase hexadecimal characters)
     IF NEW.sha256 IS NULL OR NEW.sha256 !~ '^[a-f0-9]{64}$' THEN
       RAISE EXCEPTION 'Invalid SHA-256 format: sha256 must be 64 lowercase hexadecimal characters';
     END IF;
 
-    -- 2. Validate binary payload presence and cryptographic digest match
     IF NEW.pdf_base64 IS NULL OR length(trim(NEW.pdf_base64)) = 0 THEN
       RAISE EXCEPTION 'Invalid artifact content: pdf_base64 cannot be empty';
     END IF;
@@ -283,15 +300,14 @@ BEGIN
       RAISE EXCEPTION 'Artifact checksum mismatch: computed digest (%) does not match declared sha256 (%)', v_computed_hash, NEW.sha256;
     END IF;
 
-    -- 3. Contract lifecycle state validation
     IF NOT EXISTS (
-      SELECT 1 FROM public.official_contracts 
-      WHERE id = NEW.contract_id AND state = 'awaiting_platform'
+      SELECT 1 FROM public.official_contracts
+      WHERE id = NEW.contract_id
+        AND state IN ('awaiting_platform', 'awaiting_platform_review', 'awaiting_platform_signature', 'awaiting_final_approval')
     ) THEN
-      RAISE EXCEPTION 'Artifact can only be attached to an official contract awaiting platform signature';
+      RAISE EXCEPTION 'Artifact can only be attached to an official contract awaiting approval/signature';
     END IF;
 
-    -- 4. Prevent duplicate artifact attachment (one immutable artifact per contract)
     IF EXISTS (
       SELECT 1 FROM public.contract_artifacts
       WHERE contract_id = NEW.contract_id
@@ -304,12 +320,6 @@ BEGIN
 END;
 $$;
 
--- CRITICAL SECURITY ARCHITECTURE FOR BACKEND INTEGRATION:
--- auth.uid() alone does NOT authenticate the user or prove session validity; it simply reads 'app.current_user_id'.
--- The Backend application server is SOLELY responsible for authenticating the client request
--- (e.g., verifying session tokens, validating JWTs, checking TOTP 2FA, verifying account active status)
--- BEFORE issuing: SET LOCAL app.current_user_id = '<authenticated_user_uuid>';
--- If the Backend fails to authenticate or sets an unverified ID, auth.uid() will trust it.
 CREATE OR REPLACE FUNCTION public.transition_official_contract(
   _id uuid,
   _actor uuid,
@@ -324,8 +334,9 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
 DECLARE
   v_caller uuid := auth.uid();
   c public.official_contracts%ROWTYPE;
+  v_actor_role text := 'platform_admin';
+  v_target_state text;
 BEGIN
-  -- 1. Strictly bind actor to authenticated session caller
   IF v_caller IS NULL THEN
     RAISE EXCEPTION 'Authentication required: caller is not authenticated';
   END IF;
@@ -335,80 +346,187 @@ BEGIN
   END IF;
 
   SELECT * INTO c FROM public.official_contracts WHERE id = _id FOR UPDATE;
-  IF NOT FOUND OR c.content_hash <> _hash THEN 
-    RAISE EXCEPTION 'Contract changed or unavailable'; 
+  IF NOT FOUND OR c.content_hash <> _hash THEN
+    RAISE EXCEPTION 'Contract changed or unavailable';
   END IF;
 
-  IF _action = 'institution_sign' THEN
+  IF _action IN ('submit_for_consent', 'record_consent', 'institution_sign') THEN
+    v_actor_role := 'institution_admin';
     IF NOT EXISTS (
       SELECT 1 FROM public.user_roles r
       JOIN public.profiles p ON p.id = r.user_id
       WHERE r.user_id = v_caller AND r.role = 'institution_admin' AND r.institution_id = c.institution_id AND p.institution_id = c.institution_id
-    ) THEN 
-      RAISE EXCEPTION 'Forbidden: caller is not an institution admin for this contract'; 
+    ) THEN
+      RAISE EXCEPTION 'Forbidden: caller is not an institution admin for this contract';
     END IF;
 
-    IF c.state <> 'draft' OR c.institution_evidence IS NOT NULL THEN 
-      RAISE EXCEPTION 'Invalid first signature: contract is not in draft or already signed'; 
-    END IF;
-
-    IF (_evidence->>'actor_id') IS DISTINCT FROM v_caller::text 
-       OR (_evidence->>'consent') IS DISTINCT FROM 'true' 
-       OR (_evidence->>'content_hash') IS DISTINCT FROM c.content_hash 
-       OR coalesce(_evidence->>'signature','') NOT LIKE 'data:image/png;base64,%' 
-       OR (_evidence->>'signed_at') IS NULL THEN
-      RAISE EXCEPTION 'Invalid identity or consent evidence';
-    END IF;
-
-    UPDATE public.official_contracts SET institution_evidence = _evidence, state = 'awaiting_platform' WHERE id = _id;
-
-    INSERT INTO public.notifications(recipient_id,institution_id,type,title,body,link)
-    SELECT DISTINCT user_id, c.institution_id, 'contract', 'عقد بانتظار التوقيع', c.number, '/admin' 
-    FROM public.user_roles WHERE role = 'platform_admin';
-
-  ELSIF _action IN ('platform_sign','return') THEN
-    IF NOT public.has_role(v_caller, 'platform_admin') THEN 
-      RAISE EXCEPTION 'Forbidden: caller is not a platform admin'; 
-    END IF;
-
-    IF c.state <> 'awaiting_platform' OR c.platform_evidence IS NOT NULL THEN 
-      RAISE EXCEPTION 'Invalid second signature: contract is not awaiting platform signature'; 
-    END IF;
-
-    IF _action = 'return' THEN
-      IF length(trim(coalesce(_note,''))) < 5 THEN 
-        RAISE EXCEPTION 'Correction reason required'; 
+    IF _action = 'submit_for_consent' THEN
+      IF c.state <> 'draft' OR c.institution_evidence IS NOT NULL THEN
+        RAISE EXCEPTION 'Invalid state for submitting consent: %', c.state;
       END IF;
-      UPDATE public.official_contracts SET state = 'returned', correction_note = _note WHERE id = _id;
-    ELSE
-      IF (_evidence->>'actor_id') IS DISTINCT FROM v_caller::text 
-         OR (_evidence->>'consent') IS DISTINCT FROM 'true' 
-         OR (_evidence->>'content_hash') IS DISTINCT FROM c.content_hash 
-         OR coalesce(_evidence->>'signature','') NOT LIKE 'data:image/png;base64,%' 
+      UPDATE public.official_contracts SET state = 'awaiting_consent' WHERE id = _id;
+
+    ELSIF _action = 'record_consent' THEN
+      IF c.state NOT IN ('draft', 'awaiting_consent') OR c.institution_evidence IS NOT NULL THEN
+        RAISE EXCEPTION 'Invalid state for recording consent: %', c.state;
+      END IF;
+      UPDATE public.official_contracts SET state = 'awaiting_institution_signature' WHERE id = _id;
+
+    ELSIF _action = 'institution_sign' THEN
+      IF c.state NOT IN ('draft', 'awaiting_consent', 'awaiting_institution_signature') OR c.institution_evidence IS NOT NULL THEN
+        RAISE EXCEPTION 'Invalid first signature: contract is not ready for institution signature';
+      END IF;
+      IF (_evidence->>'actor_id') IS DISTINCT FROM v_caller::text
+         OR (_evidence->>'consent') IS DISTINCT FROM 'true'
+         OR (_evidence->>'content_hash') IS DISTINCT FROM c.content_hash
+         OR coalesce(_evidence->>'signature', '') NOT LIKE 'data:image/png;base64,%'
          OR (_evidence->>'signed_at') IS NULL THEN
         RAISE EXCEPTION 'Invalid identity or consent evidence';
       END IF;
 
-      -- Cryptographic binary integrity check: verify base64 payload matches sha256 checksum
-      IF _pdf IS NULL OR _pdf_hash IS NULL OR pg_catalog.encode(public.digest(pg_catalog.decode(_pdf,'base64'),'sha256'),'hex') <> lower(_pdf_hash) THEN
-        RAISE EXCEPTION 'Invalid artifact digest: PDF content does not match sha256 checksum';
-      END IF;
+      UPDATE public.official_contracts SET institution_evidence = _evidence, state = 'awaiting_platform_review' WHERE id = _id;
 
-      -- Store immutable binary artifact first, satisfying foreign key and final state guard
-      INSERT INTO public.contract_artifacts(contract_id,pdf_base64,sha256) VALUES (_id,_pdf,_pdf_hash);
-      UPDATE public.official_contracts SET platform_evidence = _evidence, state = 'final' WHERE id = _id;
+      INSERT INTO public.notifications(recipient_id, institution_id, type, title, body, link)
+      SELECT DISTINCT user_id, c.institution_id, 'contract', 'عقد بانتظار المراجعة والاعتماد', c.number, '/admin'
+      FROM public.user_roles WHERE role = 'platform_admin';
     END IF;
 
-    INSERT INTO public.notifications(recipient_id,institution_id,type,title,body,link)
-    SELECT DISTINCT user_id, c.institution_id, 'contract', CASE WHEN _action = 'return' THEN 'أعيد العقد للتصحيح' ELSE 'اكتمل توقيع العقد' END, c.number, '/institution'
-    FROM public.user_roles WHERE role = 'institution_admin' AND institution_id = c.institution_id;
+  ELSIF _action IN ('platform_review', 'platform_sign', 'finalize_approve', 'activate', 'suspend', 'expire', 'cancel', 'return', 'reject') THEN
+    v_actor_role := 'platform_admin';
+    IF NOT public.has_role(v_caller, 'platform_admin') THEN
+      RAISE EXCEPTION 'Forbidden: caller is not a platform admin';
+    END IF;
 
-  ELSE 
-    RAISE EXCEPTION 'Invalid action: %', _action; 
+    IF _action = 'platform_review' THEN
+      IF c.state NOT IN ('awaiting_platform', 'awaiting_platform_review') THEN
+        RAISE EXCEPTION 'Contract is not awaiting platform review';
+      END IF;
+      UPDATE public.official_contracts SET state = 'awaiting_platform_signature' WHERE id = _id;
+
+    ELSIF _action = 'return' THEN
+      IF c.state NOT IN ('awaiting_platform', 'awaiting_platform_review', 'awaiting_platform_signature', 'awaiting_final_approval') THEN
+        RAISE EXCEPTION 'Contract cannot be returned from state %', c.state;
+      END IF;
+      IF length(trim(coalesce(_note, ''))) < 5 THEN
+        RAISE EXCEPTION 'Correction reason required';
+      END IF;
+      UPDATE public.official_contracts SET state = 'returned', correction_note = _note WHERE id = _id;
+
+      INSERT INTO public.notifications(recipient_id, institution_id, type, title, body, link)
+      SELECT DISTINCT user_id, c.institution_id, 'contract', 'أعيد العقد للتعديل', c.number || ' — ' || _note, '/institution'
+      FROM public.user_roles WHERE role = 'institution_admin' AND institution_id = c.institution_id;
+
+    ELSIF _action = 'reject' THEN
+      IF c.state NOT IN ('awaiting_platform', 'awaiting_platform_review', 'awaiting_platform_signature', 'awaiting_final_approval') THEN
+        RAISE EXCEPTION 'Contract cannot be rejected from state %', c.state;
+      END IF;
+      IF length(trim(coalesce(_note, ''))) < 5 THEN
+        RAISE EXCEPTION 'Rejection reason required';
+      END IF;
+      UPDATE public.official_contracts SET state = 'rejected', correction_note = _note WHERE id = _id;
+
+      INSERT INTO public.notifications(recipient_id, institution_id, type, title, body, link)
+      SELECT DISTINCT user_id, c.institution_id, 'contract', 'تم رفض العقد', c.number || ' — ' || _note, '/institution'
+      FROM public.user_roles WHERE role = 'institution_admin' AND institution_id = c.institution_id;
+
+    ELSIF _action = 'platform_sign' THEN
+      IF c.state NOT IN ('awaiting_platform', 'awaiting_platform_review', 'awaiting_platform_signature') OR c.platform_evidence IS NOT NULL THEN
+        RAISE EXCEPTION 'Invalid second signature: contract is not awaiting platform signature';
+      END IF;
+      IF (_evidence->>'actor_id') IS DISTINCT FROM v_caller::text
+         OR (_evidence->>'consent') IS DISTINCT FROM 'true'
+         OR (_evidence->>'content_hash') IS DISTINCT FROM c.content_hash
+         OR coalesce(_evidence->>'signature', '') NOT LIKE 'data:image/png;base64,%'
+         OR (_evidence->>'signed_at') IS NULL THEN
+        RAISE EXCEPTION 'Invalid identity or consent evidence';
+      END IF;
+
+      IF _pdf IS NOT NULL AND _pdf_hash IS NOT NULL THEN
+        IF pg_catalog.encode(public.digest(pg_catalog.decode(_pdf, 'base64'), 'sha256'), 'hex') <> lower(_pdf_hash) THEN
+          RAISE EXCEPTION 'Invalid artifact digest: PDF content does not match sha256 checksum';
+        END IF;
+        INSERT INTO public.contract_artifacts(contract_id, pdf_base64, sha256) VALUES (_id, _pdf, _pdf_hash);
+        v_target_state := CASE WHEN _note = 'active' THEN 'active' WHEN _note = 'approved' THEN 'approved' ELSE 'final' END;
+        UPDATE public.official_contracts SET platform_evidence = _evidence, state = v_target_state WHERE id = _id;
+        INSERT INTO public.notifications(recipient_id, institution_id, type, title, body, link)
+        SELECT DISTINCT user_id, c.institution_id, 'contract', 'تم اعتماد العقد وتوقيعه نهائياً', c.number, '/institution'
+        FROM public.user_roles WHERE role = 'institution_admin' AND institution_id = c.institution_id;
+      ELSE
+        UPDATE public.official_contracts SET platform_evidence = _evidence, state = 'awaiting_final_approval' WHERE id = _id;
+        INSERT INTO public.notifications(recipient_id, institution_id, type, title, body, link)
+        SELECT DISTINCT user_id, c.institution_id, 'contract', 'تم توقيع المنصة — بانتظار الاعتماد النهائي', c.number, '/institution'
+        FROM public.user_roles WHERE role = 'institution_admin' AND institution_id = c.institution_id;
+      END IF;
+
+    ELSIF _action = 'finalize_approve' THEN
+      IF c.state <> 'awaiting_final_approval' OR c.institution_evidence IS NULL OR c.platform_evidence IS NULL THEN
+        RAISE EXCEPTION 'Contract is not ready for final approval';
+      END IF;
+      IF _pdf IS NULL OR _pdf_hash IS NULL OR pg_catalog.encode(public.digest(pg_catalog.decode(_pdf, 'base64'), 'sha256'), 'hex') <> lower(_pdf_hash) THEN
+        RAISE EXCEPTION 'Invalid artifact digest: PDF content does not match sha256 checksum';
+      END IF;
+      v_target_state := CASE WHEN _note = 'active' THEN 'active' ELSE 'approved' END;
+      INSERT INTO public.contract_artifacts(contract_id, pdf_base64, sha256) VALUES (_id, _pdf, _pdf_hash);
+      UPDATE public.official_contracts SET state = v_target_state WHERE id = _id;
+
+      INSERT INTO public.notifications(recipient_id, institution_id, type, title, body, link)
+      SELECT DISTINCT user_id, c.institution_id, 'contract',
+        CASE WHEN v_target_state = 'active' THEN 'تم اعتماد العقد وتفعيل الاشتراك' ELSE 'تم اعتماد العقد النهائي' END,
+        c.number, '/institution'
+      FROM public.user_roles WHERE role = 'institution_admin' AND institution_id = c.institution_id;
+
+    ELSIF _action = 'activate' THEN
+      IF c.state NOT IN ('approved', 'final', 'suspended') THEN
+        RAISE EXCEPTION 'Contract cannot be activated from state %', c.state;
+      END IF;
+      UPDATE public.official_contracts SET state = 'active', correction_note = NULL WHERE id = _id;
+      INSERT INTO public.notifications(recipient_id, institution_id, type, title, body, link)
+      SELECT DISTINCT user_id, c.institution_id, 'contract', 'تم تفعيل العقد والاشتراك', c.number, '/institution'
+      FROM public.user_roles WHERE role = 'institution_admin' AND institution_id = c.institution_id;
+
+    ELSIF _action = 'suspend' THEN
+      IF c.state NOT IN ('approved', 'final', 'active') THEN
+        RAISE EXCEPTION 'Contract cannot be suspended from state %', c.state;
+      END IF;
+      IF length(trim(coalesce(_note, ''))) < 5 THEN
+        RAISE EXCEPTION 'Suspension reason required';
+      END IF;
+      UPDATE public.official_contracts SET state = 'suspended', correction_note = _note WHERE id = _id;
+      INSERT INTO public.notifications(recipient_id, institution_id, type, title, body, link)
+      SELECT DISTINCT user_id, c.institution_id, 'contract', 'تم تعليق العقد مؤقتاً', c.number || ' — ' || _note, '/institution'
+      FROM public.user_roles WHERE role = 'institution_admin' AND institution_id = c.institution_id;
+
+    ELSIF _action = 'expire' THEN
+      IF c.state NOT IN ('approved', 'final', 'active', 'suspended') THEN
+        RAISE EXCEPTION 'Contract cannot be expired from state %', c.state;
+      END IF;
+      UPDATE public.official_contracts SET state = 'expired' WHERE id = _id;
+
+    ELSIF _action = 'cancel' THEN
+      IF c.state IN ('returned', 'rejected', 'cancelled', 'expired') THEN
+        RAISE EXCEPTION 'Contract is already closed (%)', c.state;
+      END IF;
+      IF length(trim(coalesce(_note, ''))) < 5 THEN
+        RAISE EXCEPTION 'Cancellation reason required';
+      END IF;
+      UPDATE public.official_contracts SET state = 'cancelled', correction_note = _note WHERE id = _id;
+    END IF;
+
+  ELSE
+    RAISE EXCEPTION 'Invalid action: %', _action;
   END IF;
 
-  INSERT INTO public.audit_logs(actor_id,actor_role,institution_id,action,resource,resource_id,result,metadata)
-  VALUES (v_caller, CASE WHEN _action='institution_sign' THEN 'institution_admin' ELSE 'platform_admin' END, c.institution_id, _action, 'official_contract', _id, 'success', jsonb_build_object('content_hash',c.content_hash,'pdf_hash',_pdf_hash,'note',_note));
+  INSERT INTO public.audit_logs(actor_id, actor_role, institution_id, action, resource, resource_id, result, metadata)
+  VALUES (
+    v_caller,
+    v_actor_role,
+    c.institution_id,
+    _action,
+    'official_contract',
+    _id,
+    'success',
+    jsonb_build_object('content_hash', c.content_hash, 'pdf_hash', _pdf_hash, 'note', _note, 'previous_state', c.state)
+  );
 END;
 $$;
 
@@ -416,15 +534,15 @@ CREATE OR REPLACE FUNCTION public.audit_official_contract_draft()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
 BEGIN
   IF TG_OP = 'INSERT' THEN
-    IF NEW.state <> 'draft' OR NEW.institution_evidence IS NOT NULL OR NEW.platform_evidence IS NOT NULL THEN 
-      RAISE EXCEPTION 'Contract must start unsigned'; 
+    IF NEW.state <> 'draft' OR NEW.institution_evidence IS NOT NULL OR NEW.platform_evidence IS NOT NULL THEN
+      RAISE EXCEPTION 'Contract must start unsigned';
     END IF;
     IF NEW.replaces_id IS NOT NULL AND NOT EXISTS (
-      SELECT 1 FROM public.official_contracts c WHERE c.id=NEW.replaces_id AND c.institution_id=NEW.institution_id AND c.state='returned'
-    ) THEN 
-      RAISE EXCEPTION 'Invalid correction revision'; 
+      SELECT 1 FROM public.official_contracts c WHERE c.id = NEW.replaces_id AND c.institution_id = NEW.institution_id AND c.state IN ('returned', 'rejected', 'cancelled', 'approved', 'active', 'final', 'expired')
+    ) THEN
+      RAISE EXCEPTION 'Invalid replacement or renewal revision';
     END IF;
-    INSERT INTO public.audit_logs(actor_id,actor_role,institution_id,action,resource,resource_id,result,metadata)
+    INSERT INTO public.audit_logs(actor_id, actor_role, institution_id, action, resource, resource_id, result, metadata)
     VALUES (
       CASE WHEN NEW.created_by ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN NEW.created_by::uuid ELSE NULL END,
       'institution_admin',
@@ -433,10 +551,10 @@ BEGIN
       'official_contract',
       NEW.id,
       'success',
-      jsonb_build_object('content_hash',NEW.content_hash,'replaces_id',NEW.replaces_id)
+      jsonb_build_object('content_hash', NEW.content_hash, 'replaces_id', NEW.replaces_id, 'number', NEW.number)
     );
-  ELSIF OLD.state='draft' AND NEW.state='draft' AND NEW.fields IS DISTINCT FROM OLD.fields THEN
-    INSERT INTO public.audit_logs(actor_id,actor_role,institution_id,action,resource,resource_id,result,metadata)
+  ELSIF OLD.state IN ('draft', 'awaiting_consent') AND NEW.state IN ('draft', 'awaiting_consent') AND NEW.fields IS DISTINCT FROM OLD.fields THEN
+    INSERT INTO public.audit_logs(actor_id, actor_role, institution_id, action, resource, resource_id, result, metadata)
     VALUES (
       CASE WHEN NEW.created_by ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN NEW.created_by::uuid ELSE NULL END,
       'institution_admin',
@@ -445,7 +563,7 @@ BEGIN
       'official_contract',
       NEW.id,
       'success',
-      jsonb_build_object('content_hash',NEW.content_hash)
+      jsonb_build_object('content_hash', NEW.content_hash)
     );
   END IF;
   RETURN NEW;
