@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import type { DbClient } from "@/server/db/adapter";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { CURRICULUM, findBranch } from "@/lib/curriculum.shared";
 
@@ -176,42 +177,125 @@ export const importCurriculum = createServerFn({ method: "POST" })
     };
   });
 
+export const completeLessonInputSchema = z
+  .object({
+    lessonId: z.string().uuid(),
+  })
+  .strict();
+
+export async function completeLessonForStudent(
+  db: DbClient,
+  caller: { userId: string; roles: string[]; institutionId: string | null },
+  lessonId: string,
+) {
+  if (!caller.userId || !caller.roles.includes("student")) {
+    throw new Error("غير مصرح: إتمام الدروس مخصص للطلاب فقط.");
+  }
+
+  // Authoritatively confirm student role and institution from PostgreSQL
+  const { data: studentRole, error: roleErr } = await db
+    .from("user_roles")
+    .select("role, institution_id")
+    .eq("user_id", caller.userId)
+    .eq("role", "student")
+    .maybeSingle();
+
+  if (roleErr) throw new Error(roleErr.message);
+  if (!studentRole || studentRole.role !== "student") {
+    throw new Error("غير مصرح: إتمام الدروس مخصص للطلاب فقط.");
+  }
+
+  const institutionId = (studentRole.institution_id ?? caller.institutionId) as string | null;
+  if (!institutionId) {
+    throw new Error("غير مصرح: حسابك غير مرتبط بأي مؤسسة.");
+  }
+
+  // Atomic check-and-insert in PostgreSQL eliminates any TOCTOU race between verification and write
+  if (typeof (db as any)?.sql === "function") {
+    const rows = await (db as any).sql`
+      WITH target_lesson AS (
+        SELECT id, institution_id, published
+        FROM public.lessons
+        WHERE id = ${lessonId}::uuid
+      ),
+      upserted AS (
+        INSERT INTO public.lesson_completions (institution_id, lesson_id, student_id, completed_at)
+        SELECT tl.institution_id, tl.id, ${caller.userId}::uuid, now()
+        FROM target_lesson tl
+        WHERE tl.institution_id = ${institutionId}::uuid
+          AND tl.published = true
+        ON CONFLICT (lesson_id, student_id)
+        DO UPDATE SET completed_at = EXCLUDED.completed_at
+        RETURNING id
+      )
+      SELECT
+        (SELECT count(*)::int FROM target_lesson) AS found_count,
+        (SELECT institution_id::text FROM target_lesson LIMIT 1) AS lesson_institution_id,
+        (SELECT published FROM target_lesson LIMIT 1) AS lesson_published,
+        (SELECT id::text FROM upserted LIMIT 1) AS completion_id
+    `;
+
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (!row || Number(row.found_count ?? 0) === 0) {
+      throw new Error("الدرس غير موجود أو لا يمكنك الوصول إليه.");
+    }
+    if (row.lesson_institution_id !== institutionId) {
+      throw new Error("غير مصرح: لا يمكنك الوصول إلى درس خارج مؤسستك.");
+    }
+    if (row.lesson_published !== true) {
+      throw new Error("غير مصرح: هذا الدرس غير منشور بعد.");
+    }
+    if (!row.completion_id) {
+      throw new Error("تعذر تسجيل إتمام الدرس.");
+    }
+    return { ok: true as const };
+  }
+
+  // Fallback path for non-SQL DbClient test mocks
+  const { data: lesson, error: lessonErr } = await db
+    .from("lessons")
+    .select("id, institution_id, published")
+    .eq("id", lessonId)
+    .maybeSingle();
+
+  if (lessonErr) throw new Error(lessonErr.message);
+  if (!lesson) {
+    throw new Error("الدرس غير موجود أو لا يمكنك الوصول إليه.");
+  }
+  if (lesson.institution_id !== institutionId) {
+    throw new Error("غير مصرح: لا يمكنك الوصول إلى درس خارج مؤسستك.");
+  }
+  if (lesson.published !== true) {
+    throw new Error("غير مصرح: هذا الدرس غير منشور بعد.");
+  }
+
+  const { error } = await db.from("lesson_completions").upsert(
+    {
+      institution_id: lesson.institution_id,
+      lesson_id: lesson.id,
+      student_id: caller.userId,
+      completed_at: new Date().toISOString(),
+    },
+    { onConflict: "lesson_id,student_id" },
+  );
+
+  if (error) throw new Error(error.message);
+  return { ok: true as const };
+}
+
 export const completeLesson = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((data: unknown) =>
-    z
-      .object({
-        lessonId: z.string().uuid(),
-      })
-      .parse(data),
-  )
+  .inputValidator((data: unknown) => completeLessonInputSchema.parse(data))
   .handler(async ({ data, context }) => {
-    const { getServiceDb } = await import("@/server/db/adapter");
-    const db = await getServiceDb();
-
-    // Verify caller role and get institution
-    const { data: role } = await context.supabase
-      .from("user_roles")
-      .select("institution_id")
-      .eq("user_id", context.userId)
-      .maybeSingle();
-
-    const institutionId = role?.institution_id ?? context.claims.institution_id;
-    if (!institutionId) {
-      throw new Error("غير مصرح: حسابك غير مرتبط بأي مؤسسة.");
-    }
-
-    const { error } = await db.from("lesson_completions").upsert(
+    return completeLessonForStudent(
+      context.supabase,
       {
-        institution_id: institutionId,
-        lesson_id: data.lessonId,
-        student_id: context.userId,
+        userId: context.userId,
+        roles: context.claims.roles,
+        institutionId: context.claims.institution_id,
       },
-      { onConflict: "lesson_id,student_id" },
+      data.lessonId,
     );
-
-    if (error) throw new Error(error.message);
-    return { ok: true as const };
   });
 
 async function resolveCallerTenantScope(context: { userId: string; claims: { roles: string[]; institution_id: string | null } }, requestedInstitutionId?: string) {

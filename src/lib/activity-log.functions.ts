@@ -10,17 +10,43 @@ const input = z.object({
   page: z.number().int().min(0).max(1000).default(0),
 });
 
-function timingSafeEqual(a: string, b: string) {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
+const SCRYPT_DIGEST_PATTERN = /^scrypt\$v1\$[0-9a-f]{16,}\$[0-9a-f]{128}$/i;
+const PLACEHOLDER_PINS = new Set([
+  "changeme",
+  "change_me",
+  "replace_me",
+  "placeholder",
+  "example",
+  "your_pin",
+  "default",
+  "test",
+  "null",
+  "undefined",
+]);
 
-export function assertActivityLogPinConfigured(envPin = process.env["ACTIVITY_LOG_PIN"]) {
+export function assertActivityLogPinConfigured(
+  envPin = process.env["ACTIVITY_LOG_PIN"],
+  envDigest = process.env["ACTIVITY_LOG_PIN_DIGEST"],
+) {
+  const digest = (envDigest ?? "").trim();
+  if (digest) {
+    if (!SCRYPT_DIGEST_PATTERN.test(digest)) {
+      throw new Error("صيغة ACTIVITY_LOG_PIN_DIGEST غير صالحة في إعدادات الخادم.");
+    }
+    return digest;
+  }
   const expected = (envPin ?? "").trim();
   if (!expected) {
     throw new Error("لم يتم تهيئة رمز PIN لسجل العمليات في إعدادات الخادم (ACTIVITY_LOG_PIN).");
+  }
+  if (expected.startsWith("scrypt$v1$")) {
+    if (!SCRYPT_DIGEST_PATTERN.test(expected)) {
+      throw new Error("صيغة ACTIVITY_LOG_PIN غير صالحة في إعدادات الخادم.");
+    }
+    return expected;
+  }
+  if (expected.length < 4 || PLACEHOLDER_PINS.has(expected.toLowerCase())) {
+    throw new Error("قيمة ACTIVITY_LOG_PIN غير صالحة أو ضعيفة في إعدادات الخادم.");
   }
   return expected;
 }
@@ -30,29 +56,11 @@ export const listPlatformActivity = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => input.parse(d))
   .handler(async ({ data, context }) => {
     await requirePlatformAdmin(context);
-    const { verifyPlatformActivityPin } = await import("@/server/auth/platform-vault.server");
-    const envPin = (process.env["ACTIVITY_LOG_PIN"] ?? "").trim();
+    assertActivityLogPinConfigured();
 
+    const { verifyActivityLogPinAccess } = await import("@/server/auth/platform-vault.server");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const since = new Date(Date.now() - 15 * 60_000).toISOString();
-    const { count } = await supabaseAdmin
-      .from("audit_logs")
-      .select("id", { count: "exact", head: true })
-      .eq("actor_id", context.userId)
-      .eq("action", "activity_pin_failed")
-      .gte("created_at", since);
-    if ((count ?? 0) >= 5) throw new Error("محاولات كثيرة. أعد المحاولة بعد 15 دقيقة.");
-
-    const pinValid =
-      verifyPlatformActivityPin(data.pin) ||
-      (envPin.length > 0 && timingSafeEqual(data.pin, envPin));
-    if (!pinValid) {
-      await supabaseAdmin.from("audit_logs").insert({
-        actor_id: context.userId, actor_role: "platform_admin", action: "activity_pin_failed",
-        resource: "activity_log", result: "denied",
-      });
-      throw new Error("رمز PIN غير صحيح.");
-    }
+    await verifyActivityLogPinAccess(supabaseAdmin, context.userId, data.pin);
     const size = 100;
     let q = supabaseAdmin
       .from("audit_logs")

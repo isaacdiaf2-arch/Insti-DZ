@@ -10,11 +10,64 @@ import {
 } from "@lovable.dev/vite-tanstack-config";
 import { mcpPlugin } from "@lovable.dev/mcp-js/stacks/tanstack/vite";
 
+const CLIENT_OPTIMIZE_DEPS_EXCLUDE = [
+  "@tanstack/router-core",
+  "@tanstack/router-core/ssr/client",
+  "@tanstack/router-core/ssr/server",
+  "@tanstack/router-core/isServer",
+  "@tanstack/history",
+  "cookie-es",
+  "seroval",
+  "seroval-plugins",
+  "postgres",
+  "drizzle-orm",
+  "bcryptjs",
+  "h3-v2",
+  "@lovable.dev/mcp-js",
+  "@lovable.dev/mcp-js/stacks/tanstack",
+];
+
+const CLIENT_OPTIMIZE_DEPS_INCLUDE = [
+  "@tanstack/react-query",
+  "@supabase/supabase-js",
+  "lucide-react",
+  "zod",
+  "clsx",
+  "tailwind-merge",
+  "class-variance-authority",
+  "sonner",
+  "input-otp",
+  "qrcode",
+  "recharts",
+  "pdf-lib",
+  "@pdf-lib/fontkit",
+  "bidi-js",
+  "arabic-persian-reshaper",
+  "cmdk",
+  "vaul",
+  "react-day-picker",
+  "react-hook-form",
+  "react-resizable-panels",
+  "embla-carousel-react",
+];
+
 export default defineConfig({
   vite: {
     server: {
       host: "0.0.0.0",
       port: 3000,
+    },
+    optimizeDeps: {
+      exclude: CLIENT_OPTIMIZE_DEPS_EXCLUDE,
+      include: CLIENT_OPTIMIZE_DEPS_INCLUDE,
+    },
+    environments: {
+      client: {
+        optimizeDeps: {
+          exclude: CLIENT_OPTIMIZE_DEPS_EXCLUDE,
+          include: CLIENT_OPTIMIZE_DEPS_INCLUDE,
+        },
+      },
     },
   },
   nitro: {

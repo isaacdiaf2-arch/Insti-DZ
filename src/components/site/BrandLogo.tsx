@@ -90,7 +90,7 @@ export function BrandLogo(_props?: {
         return;
       }
 
-      persistSessionToken(result.accessToken);
+      persistSessionToken();
       await resetClientAuthCache();
       setOpen(false);
       setIdentifier("");

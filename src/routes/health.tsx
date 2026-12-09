@@ -1,11 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { getServiceDb, verifyDatabaseConnection } from "@/server/db/adapter";
 
 export const Route = createFileRoute("/health")({
   server: {
     handlers: {
       GET: async () => {
         try {
+          const { getServiceDb, verifyDatabaseConnection } = await import("@/server/db/adapter");
           await verifyDatabaseConnection();
           const db = await getServiceDb();
           const { error } = await db.from("institutions").select("id").limit(1).maybeSingle();
