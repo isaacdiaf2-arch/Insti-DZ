@@ -1,0 +1,12 @@
+{
+  "name": "insti-ai-service",
+  "private": true,
+  "type": "module",
+  "description": "Insti AI: standalone, read-only assistant service for Insti DZ (separate process, separate DB schema).",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "start": "node src/server.ts",
+    "test": "node --test tests/*.node-test.ts",
+    "test:db": "bash tests/migration-check.sh"
+  }
+}
