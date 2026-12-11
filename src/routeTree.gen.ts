@@ -31,6 +31,8 @@ import { Route as AuthenticatedInstitutionRouteImport } from './routes/_authenti
 import { Route as AuthenticatedStudentRouteImport } from './routes/_authenticated/student'
 import { Route as AuthenticatedTeacherRouteImport } from './routes/_authenticated/teacher'
 import { Route as DotlovableOauthConsentRouteImport } from './routes/[.]lovable.oauth.consent'
+import { Route as ApiAiChatRouteImport } from './routes/api/ai/chat'
+import { Route as ApiAiGatewayToolRouteImport } from './routes/api/ai/gateway/$tool'
 import { Route as ApiStorageSplatRouteImport } from './routes/api/storage/$'
 
 const IndexRoute = IndexRouteImport.update({
@@ -144,6 +146,16 @@ const DotlovableOauthConsentRoute = DotlovableOauthConsentRouteImport.update({
   path: '/.lovable/oauth/consent',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAiChatRoute = ApiAiChatRouteImport.update({
+  id: '/api/ai/chat',
+  path: '/api/ai/chat',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAiGatewayToolRoute = ApiAiGatewayToolRouteImport.update({
+  id: '/api/ai/gateway/$tool',
+  path: '/api/ai/gateway/$tool',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiStorageSplatRoute = ApiStorageSplatRouteImport.update({
   id: '/api/storage/$',
   path: '/api/storage/$',
@@ -172,6 +184,8 @@ export interface FileRoutesByFullPath {
   '/student': typeof AuthenticatedStudentRoute
   '/teacher': typeof AuthenticatedTeacherRoute
   '/.lovable/oauth/consent': typeof DotlovableOauthConsentRoute
+  '/api/ai/chat': typeof ApiAiChatRoute
+  '/api/ai/gateway/$tool': typeof ApiAiGatewayToolRoute
   '/api/storage/$': typeof ApiStorageSplatRoute
 }
 export interface FileRoutesByTo {
@@ -196,6 +210,8 @@ export interface FileRoutesByTo {
   '/student': typeof AuthenticatedStudentRoute
   '/teacher': typeof AuthenticatedTeacherRoute
   '/.lovable/oauth/consent': typeof DotlovableOauthConsentRoute
+  '/api/ai/chat': typeof ApiAiChatRoute
+  '/api/ai/gateway/$tool': typeof ApiAiGatewayToolRoute
   '/api/storage/$': typeof ApiStorageSplatRoute
 }
 export interface FileRoutesById {
@@ -222,6 +238,8 @@ export interface FileRoutesById {
   '/_authenticated/student': typeof AuthenticatedStudentRoute
   '/_authenticated/teacher': typeof AuthenticatedTeacherRoute
   '/.lovable/oauth/consent': typeof DotlovableOauthConsentRoute
+  '/api/ai/chat': typeof ApiAiChatRoute
+  '/api/ai/gateway/$tool': typeof ApiAiGatewayToolRoute
   '/api/storage/$': typeof ApiStorageSplatRoute
 }
 export interface FileRouteTypes {
@@ -248,6 +266,8 @@ export interface FileRouteTypes {
     | '/student'
     | '/teacher'
     | '/.lovable/oauth/consent'
+    | '/api/ai/chat'
+    | '/api/ai/gateway/$tool'
     | '/api/storage/$'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -272,6 +292,8 @@ export interface FileRouteTypes {
     | '/student'
     | '/teacher'
     | '/.lovable/oauth/consent'
+    | '/api/ai/chat'
+    | '/api/ai/gateway/$tool'
     | '/api/storage/$'
   id:
     | '__root__'
@@ -297,6 +319,8 @@ export interface FileRouteTypes {
     | '/_authenticated/student'
     | '/_authenticated/teacher'
     | '/.lovable/oauth/consent'
+    | '/api/ai/chat'
+    | '/api/ai/gateway/$tool'
     | '/api/storage/$'
   fileRoutesById: FileRoutesById
 }
@@ -317,6 +341,8 @@ export interface RootRouteChildren {
   TrialRoute: typeof TrialRoute
   Char91DotwellKnownChar93OauthProtectedResourceRoute: typeof Char91DotwellKnownChar93OauthProtectedResourceRoute
   DotlovableOauthConsentRoute: typeof DotlovableOauthConsentRoute
+  ApiAiChatRoute: typeof ApiAiChatRoute
+  ApiAiGatewayToolRoute: typeof ApiAiGatewayToolRoute
   ApiStorageSplatRoute: typeof ApiStorageSplatRoute
 }
 
@@ -476,6 +502,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DotlovableOauthConsentRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/ai/chat': {
+      id: '/api/ai/chat'
+      path: '/api/ai/chat'
+      fullPath: '/api/ai/chat'
+      preLoaderRoute: typeof ApiAiChatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/ai/gateway/$tool': {
+      id: '/api/ai/gateway/$tool'
+      path: '/api/ai/gateway/$tool'
+      fullPath: '/api/ai/gateway/$tool'
+      preLoaderRoute: typeof ApiAiGatewayToolRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/storage/$': {
       id: '/api/storage/$'
       path: '/api/storage/$'
@@ -525,6 +565,8 @@ const rootRouteChildren: RootRouteChildren = {
   Char91DotwellKnownChar93OauthProtectedResourceRoute:
     Char91DotwellKnownChar93OauthProtectedResourceRoute,
   DotlovableOauthConsentRoute: DotlovableOauthConsentRoute,
+  ApiAiChatRoute: ApiAiChatRoute,
+  ApiAiGatewayToolRoute: ApiAiGatewayToolRoute,
   ApiStorageSplatRoute: ApiStorageSplatRoute,
 }
 export const routeTree = rootRouteImport

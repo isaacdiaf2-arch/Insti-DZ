@@ -26,10 +26,11 @@ Browser -> platform /api/ai/chat --[EdDSA token, <=5 min]--> insti-ai-service --
 | DB migration, **review only, not applied** | `migrations/0001_ai_schema.sql` |
 
 ## Tests
-- `npm test` (no install needed): 21 unit/flow/HTTP tests.
+- `npm test`: service tests (21) + platform-side tests (17: config, token, identity, chat/gateway HTTP). Platform tests import `zod` from the root install.
+- `PG_ISOLATION=1 PGHOST=127.0.0.1 ... node --test tests/gateway-isolation.node-test.ts`: 9 two-institution / multi-role isolation tests on a throw-away local PostgreSQL (skipped otherwise).
 - `npm run test:db`: applies platform migrations 0001-0011 + the AI migration to a **throw-away local** PostgreSQL and checks isolation (32 checks). Refuses non-localhost.
 - The migration is deliberately outside `/migrations` (the sole Neon track 0001-0011).
 - Test files are named `*.node-test.ts` so the platform's `vitest run` does not pick them up.
 
-## Not built yet (needs approval, because it touches existing platform files)
-See `PLAN.md`.
+## Platform side (new files under `src/server/ai`, `src/routes/api/ai`)
+See `PLAN.md` for status, risks and the RLS finding.
