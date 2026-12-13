@@ -87,7 +87,7 @@ test("flow: draft_announcement returns an unpublished draft and calls no gateway
 });
 
 test("flow: sensitive tool is never executed, it becomes a pending approval owned by the user", async () => {
-  const sensitive = { name: "delete_student", description: "x", roles: ["institution_admin"] as const, sensitive: true, kind: "gateway" as const, args: {} };
+  const sensitive = { name: "delete_student", description: "x", roles: ["institution_admin"] as const, domains: ["administration"] as const, sensitive: true, kind: "gateway" as const, args: {} };
   TOOLS.push(sensitive as any);
   try {
     const p = new FakeProvider((_r, n) => (n === 1 ? callTool("delete_student") : { text: "needs approval", toolCalls: [] }));

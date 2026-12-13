@@ -95,5 +95,8 @@ test("permissions: effective tools = agent ∩ role ∩ scope; no write tools ex
   assert.ok(names("institution_admin").includes("draft_announcement"));
   assert.deepEqual(names("student", ["tool:get_schedule"]), ["get_schedule"]);
   assert.deepEqual(names("student", []), []);
-  assert.ok(TOOLS.every((t) => !t.sensitive), "v1 ships no sensitive tools");
+  // the only sensitive tool needs an executor: without one it is invisible to the model
+assert.deepEqual(TOOLS.filter((t) => t.sensitive).map((t) => t.name), ["send_notification"]);
+  assert.ok(TOOLS.filter((t) => t.sensitive).every((t) => t.needsExecutor));
+  assert.ok(!names("institution_admin").includes("send_notification"));
 });

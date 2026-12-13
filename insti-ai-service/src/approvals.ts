@@ -15,6 +15,8 @@ export type PendingAction = {
 export interface ApprovalStore {
   insert(a: PendingAction): Promise<void>;
   /** Must be atomic: only ONE caller may ever get the row back. */
+  /** Read without consuming (ownership enforced: a foreign row looks like "not_found"). */
+  peek(id: string, userId: string, institutionId: string): Promise<PendingAction | undefined>;
   consumeIfValid(id: string, userId: string, institutionId: string, now: number): Promise<PendingAction | "not_found" | "not_owner" | "expired" | "already_used">;
 }
 
@@ -22,6 +24,10 @@ export class MemoryApprovalStore implements ApprovalStore {
   private rows = new Map<string, PendingAction>();
   async insert(a: PendingAction) {
     this.rows.set(a.id, { ...a });
+  }
+  async peek(id: string, userId: string, institutionId: string) {
+    const r = this.rows.get(id);
+    return r && r.ownerUserId === userId && r.institutionId === institutionId ? { ...r } : undefined;
   }
   async consumeIfValid(id: string, userId: string, institutionId: string, now: number) {
     // single synchronous block == atomic in JS; a SQL store uses UPDATE ... WHERE ... RETURNING
@@ -50,6 +56,10 @@ export class ApprovalEngine {
     const a: PendingAction = { id: randomUUID(), ...p, expiresAt: this.now() + this.ttlMs, consumedAt: null };
     await this.store.insert(a);
     return a;
+  }
+
+  async peek(id: string, userId: string, institutionId: string) {
+    return this.store.peek(id, userId, institutionId);
   }
 
   async approve(id: string, userId: string, institutionId: string): Promise<PendingAction> {

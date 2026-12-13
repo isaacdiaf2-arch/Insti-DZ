@@ -54,6 +54,31 @@ no "no FK from ai to public enforced (service cannot reference public)" "permiss
 eq "ai schema has no FK into other schemas" "0" "select count(*) from pg_constraint k join pg_class c on c.oid=k.conrelid join pg_namespace n on n.oid=c.relnamespace join pg_class r on r.oid=k.confrelid join pg_namespace rn on rn.oid=r.relnamespace where k.contype='f' and n.nspname='ai' and rn.nspname<>'ai'"
 eq "platform tables untouched: public table count unchanged" "45" "select count(*) from pg_tables where schemaname='public'"
 
+# ---- 0002: memory engine storage ----
+MEM="$ROOT/insti-ai-service/migrations/0002_ai_memory.sql"
+q -f "$MEM" >/dev/null && echo "ok   - memory migration applies" && pass=$((pass+1)) || { echo "FAIL - memory migration applies"; fail=$((fail+1)); }
+q -f "$MEM" >/dev/null && echo "ok   - memory migration is idempotent" && pass=$((pass+1)) || { echo "FAIL - memory idempotent"; fail=$((fail+1)); }
+as_ai_r() { echo "set role ai_service; set ai.user_id = '$1'; set ai.institution_id = '$2'; set ai.role = '$3'; ${4}" ; }
+ins() { echo "insert into ai.memory(level,institution_id,owner_user_id,key,value,expires_at) values ('$1',$2,$3,'$4','valeur ok', now()+interval '30 days');"; }
+ok "admin A writes institutional memory"      "$(as_ai_r $A $X institution_admin "$(ins institutional "'$X'" null goals)")"
+no "teacher cannot write institutional memory" "row-level security" "$(as_ai_r $B $X teacher "$(ins institutional "'$X'" null policy)")"
+eq "teacher reads institutional memory"        "1" "$(as_ai_r $B $X teacher "select count(*) from ai.memory where level='institutional';")"
+eq "student cannot read it (visible_to)"       "0" "$(as_ai_r $B $X student "select count(*) from ai.memory where level='institutional';")"
+eq "other institution sees nothing"            "0" "$(as_ai_r $A $Y institution_admin "select count(*) from ai.memory;")"
+no "cannot write into another institution"     "row-level security" "$(as_ai_r $A $X institution_admin "$(ins institutional "'$Y'" null leak)")"
+ok "user writes own conversational memory"     "$(as_ai_r $B $X teacher "$(ins conversational "'$X'" "'$B'" task)")"
+eq "same institution, other user: not visible" "0" "$(as_ai_r $A $X institution_admin "select count(*) from ai.memory where level='conversational';")"
+no "cannot write conversational memory for someone else" "row-level security" "$(as_ai_r $B $X teacher "$(ins conversational "'$X'" "'$A'" task2)")"
+no "duplicate institutional key refused"       "duplicate key" "$(as_ai_r $A $X institution_admin "$(ins institutional "'$X'" null goals)")"
+no "service cannot change level/owner"         "permission denied" "$(as_ai_r $B $X teacher "update ai.memory set level='institutional' where level='conversational';")"
+no "service cannot create general memory"      "row-level security" "$(as_ai_r $A $X institution_admin "$(ins general null null kb)")"
+eq "teacher cannot delete institutional memory" "0" "$(as_ai_r $B $X teacher "with d as (delete from ai.memory where level='institutional' returning 1) select count(*) from d;")"
+eq "owner deletes own conversational memory"    "1" "$(as_ai_r $B $X teacher "with d as (delete from ai.memory where level='conversational' returning 1) select count(*) from d;")"
+q -c "insert into ai.memory(level,key,value,expires_at) values ('general','kb','connaissance', now()+interval '1 day')" >/dev/null
+eq "general memory readable by all roles"       "1" "$(as_ai_r $B $X student "select count(*) from ai.memory where level='general';")"
+q -c "insert into ai.memory(level,institution_id,key,value,created_at,expires_at) values ('institutional','$X','old','vieux', now()-interval '2 days', now()-interval '1 day')" >/dev/null
+eq "expired memory is invisible"                "0" "$(as_ai_r $A $X institution_admin "select count(*) from ai.memory where key='old';")"
+
 # guard: grant ai_service access to public, re-run migration, must fail and leave grants as they were
 q -c "grant select on public.institutions to ai_service" >/dev/null
 if q -f "$AI" >/dev/null; then echo "FAIL - guard did not fire"; fail=$((fail+1)); else echo "ok   - guard rejects any public access"; pass=$((pass+1)); fi

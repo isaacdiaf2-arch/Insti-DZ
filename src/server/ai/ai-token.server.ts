@@ -9,12 +9,12 @@ export const AI_ROLES: readonly AiRole[] = ["institution_admin", "teacher", "stu
 export const GATEWAY_TOOLS = ["get_institution_overview", "get_attendance_stats", "get_results_stats", "get_my_results", "get_schedule"] as const;
 export type GatewayTool = (typeof GATEWAY_TOOLS)[number];
 /** The 2 tools that run inside the AI service and touch no platform data (no gateway involved). */
-export const LOCAL_TOOLS = ["platform_help", "draft_announcement"] as const;
+export const LOCAL_TOOLS = ["platform_help", "draft_announcement", "compare_attendance_periods", "build_report", "draft_notification", "send_notification"] as const;
 
 /** Must mirror insti-ai-service/src/agents.ts (a test asserts the two stay identical). */
 export const ROLE_TOOLS: Record<AiRole, readonly string[]> = {
-  institution_admin: ["get_institution_overview", "get_attendance_stats", "get_results_stats", "get_schedule", "platform_help", "draft_announcement"],
-  teacher: ["get_attendance_stats", "get_results_stats", "get_schedule", "platform_help"],
+  institution_admin: ["get_institution_overview", "get_attendance_stats", "get_results_stats", "get_schedule", "platform_help", "draft_announcement", "compare_attendance_periods", "build_report", "draft_notification", "send_notification"],
+  teacher: ["get_attendance_stats", "get_results_stats", "get_schedule", "platform_help", "compare_attendance_periods", "build_report"],
   student: ["get_my_results", "get_schedule", "platform_help"],
 };
 

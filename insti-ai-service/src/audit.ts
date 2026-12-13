@@ -9,7 +9,14 @@ export type AuditEvent =
   | "tool_failed"
   | "approval_requested"
   | "approval_consumed"
-  | "approval_rejected";
+  | "approval_rejected"
+  | "approval_granted"
+  | "action_executed"
+  | "action_failed"
+  | "memory_written"
+  | "memory_corrected"
+  | "memory_deleted"
+  | "monitor_scan";
 
 export type AuditEntry = {
   id: string;
