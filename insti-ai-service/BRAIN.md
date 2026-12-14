@@ -18,11 +18,12 @@
 
 HTTP: `POST /v1/chat` (+`mode`), `GET /v1/capabilities`, `POST /v1/monitor/scan`, `POST /v1/approvals/:id`, `GET|POST /v1/memory`, `PATCH|DELETE /v1/memory/:id`, `DELETE /v1/memory` (erase my conversations).
 
-## Eight tool domains: what is live
-student: `get_my_results` | teacher: **none** | academic: `get_schedule`, `get_results_stats`, `get_my_results` | attendance: `get_attendance_stats`, `compare_attendance_periods` | administration: `get_institution_overview`, `draft_announcement` | analytics: stats + comparison | reporting: `build_report` | notification: `draft_notification` (`send_notification` exists but is hidden until a platform write path registers an executor).
+## Eight tool domains: what is live (read-only)
+student: `search_students`, `get_student_profile`, `get_student_results`, `get_student_attendance`, `get_student_academic_summary`, `get_my_results` | teacher: `search_teachers`, `get_teacher_profile`, `get_teacher_assignments`, `get_teacher_workload`, and `get_schedule` with `teacher_id` | academic: schedule, results stats | attendance: stats, comparison, per-student | administration: overview, announcement draft | analytics, reporting: comparison, `build_report` | notification: `draft_notification` (`send_notification` hidden until an executor exists).
+Visibility: admin = own institution; teacher = students of groups they teach (platform `teaches_group`), results of assessments they own/teach, only themselves as a teacher; student = self. Out-of-scope and missing targets both answer 404 `not_found`.
 
 ## NOT done (needs your decision or a build environment)
-1. Student search / teacher data / admin task tools: the platform read gateway has no endpoints for them (new SQL on the real schema + RLS tests needed).
+1. Admin task tools (overdue tasks) and schedule-conflict detection: no read endpoint yet.
 2. Platform write path for `send_notification` (no executor registered => cannot run, by design).
 3. UI (phase 5): the Lovable-connected app cannot be built/type-checked here; `GET /v1/capabilities` is the contract the UI should use.
 4. Platform proxy routes for approvals/memory/monitor (`/api/ai/*`) and the `routeTree.gen.ts` regeneration.
@@ -31,4 +32,4 @@ student: `get_my_results` | teacher: **none** | academic: `get_schedule`, `get_r
 7. Full platform `tsc` / vitest / eslint / `vite build` were not run (no installs available).
 
 ## Run
-`cd insti-ai-service && npm test` (58 pass, 9 opt-in DB tests skipped) · `PGHOST=127.0.0.1 PGPORT=<p> PGUSER=postgres bash tests/migration-check.sh` (50 checks, localhost only).
+`cd insti-ai-service && npm test` (opt-in DB tests: `PG_ISOLATION=1 PGHOST=127.0.0.1 PGPORT=<p> PGUSER=postgres`; 87 pass with them on) · `PGHOST=127.0.0.1 PGPORT=<p> PGUSER=postgres bash tests/migration-check.sh` (50 checks, localhost only).

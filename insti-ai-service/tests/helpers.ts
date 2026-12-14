@@ -5,7 +5,7 @@ export const keys = generateKeyPairSync("ed25519");
 export const PUBLIC_PEM = keys.publicKey.export({ type: "spki", format: "pem" }).toString();
 export const INST = randomUUID();
 export const USER = randomUUID();
-export const ALL_SCOPES = ["get_institution_overview", "get_attendance_stats", "get_results_stats", "get_my_results", "get_schedule", "platform_help", "draft_announcement", "compare_attendance_periods", "build_report", "draft_notification", "send_notification"].map((t) => `tool:${t}`);
+export const ALL_SCOPES = ["get_institution_overview", "get_attendance_stats", "get_results_stats", "get_my_results", "get_schedule", "platform_help", "draft_announcement", "compare_attendance_periods", "build_report", "draft_notification", "send_notification", "search_students", "get_student_profile", "get_student_results", "get_student_attendance", "get_student_academic_summary", "search_teachers", "get_teacher_profile", "get_teacher_assignments", "get_teacher_workload"].map((t) => `tool:${t}`);
 
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
 

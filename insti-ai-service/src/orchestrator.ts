@@ -148,7 +148,7 @@ export async function runChat(deps: Deps, input: ChatInput): Promise<ChatOutput>
               if (tool.name === "draft_announcement") drafts.push((raw as { draft: Record<string, unknown> }).draft);
               out = raw;
               uses.push({ tool: tool.name, ok: !(raw as { error?: unknown } | null)?.error, at: new Date(now()).toISOString() });
-              await safeAudit(deps.audit, { ...base, event: "tool_called", tool: tool.name, status: "ok", detail: { args: Object.keys(args), ms: Date.now() - started } });
+              await safeAudit(deps.audit, { ...base, event: "tool_called", tool: tool.name, status: "ok", detail: { args: Object.keys(args), ms: Date.now() - started, ...(tool.domains.some((d) => d === "student" || d === "teacher") ? { sensitive_read: true, target: String(args.student_id ?? args.teacher_id ?? "self"), query_len: typeof args.query === "string" ? args.query.length : undefined } : {}) } });
             }
           } catch (e) {
             if (signal.aborted) throw e;

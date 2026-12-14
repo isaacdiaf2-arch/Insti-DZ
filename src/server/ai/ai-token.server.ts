@@ -5,17 +5,25 @@ import type { AiConfig } from "./ai-config.server.ts";
 export type AiRole = "institution_admin" | "teacher" | "student";
 export const AI_ROLES: readonly AiRole[] = ["institution_admin", "teacher", "student"];
 
-/** The 5 tools that read platform data through the gateway. */
-export const GATEWAY_TOOLS = ["get_institution_overview", "get_attendance_stats", "get_results_stats", "get_my_results", "get_schedule"] as const;
+/** The tools that read platform data through the gateway (read-only). */
+export const GATEWAY_TOOLS = [
+  "get_institution_overview", "get_attendance_stats", "get_results_stats", "get_my_results", "get_schedule",
+  "search_students", "get_student_profile", "get_student_results", "get_student_attendance", "get_student_academic_summary",
+  "search_teachers", "get_teacher_profile", "get_teacher_assignments", "get_teacher_workload",
+] as const;
 export type GatewayTool = (typeof GATEWAY_TOOLS)[number];
 /** The 2 tools that run inside the AI service and touch no platform data (no gateway involved). */
 export const LOCAL_TOOLS = ["platform_help", "draft_announcement", "compare_attendance_periods", "build_report", "draft_notification", "send_notification"] as const;
 
+const PEOPLE_ADMIN = ["search_students", "get_student_profile", "get_student_results", "get_student_attendance", "get_student_academic_summary", "search_teachers", "get_teacher_profile", "get_teacher_assignments", "get_teacher_workload"] as const;
+const PEOPLE_TEACHER = ["search_students", "get_student_profile", "get_student_results", "get_student_attendance", "get_student_academic_summary", "get_teacher_profile", "get_teacher_assignments", "get_teacher_workload"] as const;
+const PEOPLE_STUDENT = ["get_student_profile", "get_student_attendance", "get_student_academic_summary"] as const;
+
 /** Must mirror insti-ai-service/src/agents.ts (a test asserts the two stay identical). */
 export const ROLE_TOOLS: Record<AiRole, readonly string[]> = {
-  institution_admin: ["get_institution_overview", "get_attendance_stats", "get_results_stats", "get_schedule", "platform_help", "draft_announcement", "compare_attendance_periods", "build_report", "draft_notification", "send_notification"],
-  teacher: ["get_attendance_stats", "get_results_stats", "get_schedule", "platform_help", "compare_attendance_periods", "build_report"],
-  student: ["get_my_results", "get_schedule", "platform_help"],
+  institution_admin: ["get_institution_overview", "get_attendance_stats", "get_results_stats", "get_schedule", "platform_help", "draft_announcement", "compare_attendance_periods", "build_report", "draft_notification", "send_notification", ...PEOPLE_ADMIN],
+  teacher: ["get_attendance_stats", "get_results_stats", "get_schedule", "platform_help", "compare_attendance_periods", "build_report", ...PEOPLE_TEACHER],
+  student: ["get_my_results", "get_schedule", "platform_help", ...PEOPLE_STUDENT],
 };
 
 export type AiIdentity = { userId: string; institutionId: string; role: AiRole; sessionId: string };

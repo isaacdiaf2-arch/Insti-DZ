@@ -112,7 +112,9 @@ test("brain 5: modes and tools differ by role; forbidden modes are refused", asy
   await assert.rejects(Promise.resolve().then(() => selectMode("teacher", "x", "bogus")), (e: any) => e.status === 400);
   const cov = (r: any) => domainCoverage(r);
   assert.deepEqual(cov("student").notification, []);
-  assert.deepEqual(cov("student").attendance, []);
+  assert.deepEqual(cov("student").attendance, ["get_student_attendance"]); // self only; no institution-level stats
+  assert.deepEqual(cov("student").teacher, []);
+  assert.ok(cov("institution_admin").teacher.includes("get_teacher_workload"));
   assert.ok(cov("institution_admin").notification.includes("draft_notification"));
   assert.ok(!cov("institution_admin").notification.includes("send_notification")); // no executor => not offered
   assert.ok(domainCoverage("institution_admin", new Set(["send_notification"])).notification.includes("send_notification"));
@@ -135,7 +137,7 @@ test("brain 7: HTTP surface rejects missing/forged tokens and role-forbidden mem
   assert.equal((await call("/v1/monitor/scan", "POST", student, {})).status, 403);
   const caps = (await (await call("/v1/capabilities", "GET", student)).json()) as any;
   assert.deepEqual(caps.modes.map((m: any) => m.id), ["assistant"]);
-  assert.deepEqual(caps.tools.map((t: any) => t.name), ["get_my_results"]);
+  assert.deepEqual(caps.tools.map((t: any) => t.name), ["get_my_results"]); // scope list limits it further
   // admin: write institutional memory, list, correct, delete through HTTP
   const admin = makeToken();
   const w = await call("/v1/memory", "POST", admin, { level: "institutional", key: "specialties", value: "informatique, anglais" });

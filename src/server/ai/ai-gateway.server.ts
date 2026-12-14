@@ -5,8 +5,10 @@
  */
 import { z } from "zod";
 import { AiHttpError, GATEWAY_TOOLS, ROLE_TOOLS, type AiIdentity, type AiRole, type GatewayTool } from "./ai-token.server.ts";
+import { peopleRunners, peopleSchemas, resolveTeacher } from "./ai-gateway-people.server.ts";
 
-export type Exec = (text: string, values: unknown[]) => Promise<Record<string, unknown>[]>;
+export type { Exec } from "./ai-gateway-people.server.ts";
+import type { Exec } from "./ai-gateway-people.server.ts";
 
 const uuid = z.string().uuid();
 const date = z
@@ -20,7 +22,8 @@ const schemas: Record<GatewayTool, z.ZodTypeAny> = {
   get_attendance_stats: z.object({ from: date.optional(), to: date.optional(), group_id: uuid.optional(), class_id: uuid.optional() }).strict(),
   get_results_stats: z.object({ assessment_id: uuid.optional(), group_id: uuid.optional(), module_id: uuid.optional() }).strict(),
   get_my_results: z.object({ from: date.optional(), to: date.optional() }).strict(),
-  get_schedule: z.object({ class_id: uuid.optional(), day_of_week: z.number().int().min(0).max(6).optional() }).strict(),
+  get_schedule: z.object({ class_id: uuid.optional(), day_of_week: z.number().int().min(0).max(6).optional(), teacher_id: uuid.optional() }).strict(),
+  ...peopleSchemas,
 };
 
 export const isGatewayTool = (n: string): n is GatewayTool => (GATEWAY_TOOLS as readonly string[]).includes(n);
@@ -140,6 +143,12 @@ const runners: Record<GatewayTool, (id: AiIdentity, input: Record<string, any>, 
           select g.class_id from public.group_memberships gm join public.groups g on g.id = gm.group_id
            where gm.student_id = $2::uuid and gm.institution_id = $1::uuid and g.class_id is not null)`,
     };
+    // Optional teacher_id (administrator: any teacher of the institution; teacher: self). No separate tool: this IS the timetable read.
+    let teacherId: string | null = null;
+    if (input.teacher_id !== undefined) {
+      if (id.role === "student") throw new AiHttpError(403, "out_of_scope");
+      teacherId = (await resolveTeacher(id, exec, input.teacher_id)).id;
+    }
     const rows = await exec(
       `select s.day_of_week::int as day_of_week, s.period_index, s.start_time, s.end_time, s.label,
               c.name as class_name, sub.name as subject, rm.name as room
@@ -149,11 +158,14 @@ const runners: Record<GatewayTool, (id: AiIdentity, input: Record<string, any>, 
          left join public.rooms rm on rm.id = s.room_id
         where s.institution_id = $1::uuid and s.archived = false and (${audience[id.role]})
           and ($3::uuid is null or s.class_id = $3::uuid) and ($4::int is null or s.day_of_week = $4::int)
+          and ($5::uuid is null or s.teacher_id = $5::uuid)
         order by s.day_of_week, s.period_index limit 200`,
-      [id.institutionId, id.userId, input.class_id ?? null, input.day_of_week ?? null],
+      [id.institutionId, id.userId, input.class_id ?? null, input.day_of_week ?? null, teacherId],
     );
     return { entries: rows };
   },
+
+  ...peopleRunners,
 };
 
 export async function runGatewayTool(tool: GatewayTool, identity: AiIdentity, rawInput: unknown, exec: Exec): Promise<unknown> {

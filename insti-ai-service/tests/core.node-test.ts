@@ -89,7 +89,7 @@ test("approvals: one-time, owner-only, institution-bound, expiring", async () =>
 
 test("permissions: effective tools = agent ∩ role ∩ scope; no write tools exist in v1", () => {
   const names = (role: keyof typeof AGENTS, scopes = ALL_SCOPES) => allowedTools(AGENTS[role].tools, role, scopes).map((t) => t.name).sort();
-  assert.deepEqual(names("student"), ["get_my_results", "get_schedule", "platform_help"]);
+  assert.deepEqual(names("student"), ["get_my_results", "get_schedule", "get_student_academic_summary", "get_student_attendance", "get_student_profile", "platform_help"]);
   assert.ok(!names("teacher").includes("get_institution_overview"));
   assert.ok(!names("teacher").includes("draft_announcement"));
   assert.ok(names("institution_admin").includes("draft_announcement"));

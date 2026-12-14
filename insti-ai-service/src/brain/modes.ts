@@ -23,13 +23,13 @@ export const MODE_DEFS: Record<Mode, ModeDef> = {
   analyst: {
     id: "analyst",
     roles: ["institution_admin", "teacher"],
-    domains: ["general", "student", "academic", "attendance", "analytics"],
+    domains: ["general", "student", "teacher", "academic", "attendance", "analytics"],
     prompt: "MODE analyst: analyse institution data with the tools. State period, sample size and source for every figure. Separate observations from hypotheses.",
   },
   administrator: {
     id: "administrator",
     roles: ["institution_admin"],
-    domains: ["general", "administration", "reporting", "notification", "academic", "attendance", "analytics"],
+    domains: ["general", "administration", "reporting", "notification", "student", "teacher", "academic", "attendance", "analytics"],
     prompt: "MODE administrator: help with reports, drafts and operations. Everything that changes data needs explicit approval; drafts are never sent or published.",
   },
   monitor: {
@@ -41,7 +41,7 @@ export const MODE_DEFS: Record<Mode, ModeDef> = {
   assistant: {
     id: "assistant",
     roles: ["institution_admin", "teacher", "student"],
-    domains: ["general", "student", "academic", "attendance", "administration", "analytics", "reporting"],
+    domains: ["general", "student", "teacher", "academic", "attendance", "administration", "analytics", "reporting"],
     prompt: "MODE assistant: answer the user's question within their role. Be brief and clear.",
   },
 };

@@ -33,6 +33,8 @@ export class HttpGateway implements Gateway {
       throw new HttpError(502, "gateway_unreachable");
     }
     if (res.status === 401 || res.status === 403) throw new HttpError(403, "gateway_denied");
+    if (res.status === 404) throw new HttpError(404, "not_found"); // missing OR outside the user's scope: deliberately the same answer
+    if (res.status === 400) throw new HttpError(400, "invalid_arguments");
     if (!res.ok) throw new HttpError(502, `gateway_error_${res.status}`);
     return res.json();
   }

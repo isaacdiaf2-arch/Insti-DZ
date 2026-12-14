@@ -220,7 +220,7 @@ test("gateway: teacher out-of-scope group => 403; DB/driver errors never leak; R
 });
 
 /* ---- misc ---- */
-test("gateway tools: only the 5 data tools exist; every query binds the institution from the verified identity", async () => {
+test("gateway tools: every query binds the institution (base 5 tools); every query binds the institution from the verified identity", async () => {
   assert.throws(() => parseToolInput("get_schedule", { day_of_week: 9 }));
   const seen: { text: string; values: unknown[] }[] = [];
   const exec: Exec = async (text, values) => { seen.push({ text, values }); return text.includes("rolbypassrls") ? [{ bypass: false }] : []; };
