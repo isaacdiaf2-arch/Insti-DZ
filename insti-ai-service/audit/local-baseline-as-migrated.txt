@@ -1,0 +1,31 @@
+R1 | roles | PASS | sdz_app_user: login=t superuser=f bypassrls=f createrole=f createdb=f
+R2 | roles | INFO | sdz_schema_owner: login=f superuser=f bypassrls=f
+R3 | roles | INFO | this audit runs as postgres (superuser=t bypassrls=t). The app must NOT connect as such a role.
+R4 | roles | INFO | roles that bypass RLS or are superuser: postgres
+R5 | roles | PASS | sdz_app_user is not a member of any superuser/bypassrls/table-owner role
+T1 | rls | PASS | 45 public tables, RLS enabled on 45
+T2 | rls | PASS | every table with institution_id has RLS
+T3 | rls | INFO | FORCE ROW LEVEL SECURITY on 0 of 45 tables (migrations never set it, so a table OWNER bypasses RLS)
+T4 | ownership | PASS | table owners: postgres=41, sdz_schema_owner=4
+T5 | rls | PASS | no table has RLS enabled with zero policies
+T6 | rls | INFO | policies: 70 total on 45 tables; 70 apply to PUBLIC (all roles)
+F:can_access_assessment | security-definer | PASS | owner=sdz_schema_owner (super=f bypassrls=f) secdef=t search_path_pinned=t app_user_execute=true public_execute=f
+F:current_institution | security-definer | PASS | owner=sdz_schema_owner (super=f bypassrls=f) secdef=t search_path_pinned=t app_user_execute=true public_execute=f
+F:has_role | security-definer | PASS | owner=sdz_schema_owner (super=f bypassrls=f) secdef=t search_path_pinned=t app_user_execute=true public_execute=f
+F:institution_access_valid | security-definer | PASS | owner=sdz_schema_owner (super=f bypassrls=f) secdef=t search_path_pinned=t app_user_execute=true public_execute=f
+F:is_group_member | security-definer | PASS | owner=postgres (super=t bypassrls=t) secdef=t search_path_pinned=t app_user_execute=true public_execute=f
+F:is_institution_admin | security-definer | PASS | owner=sdz_schema_owner (super=f bypassrls=f) secdef=t search_path_pinned=t app_user_execute=true public_execute=f
+F:is_platform_admin | security-definer | PASS | owner=sdz_schema_owner (super=f bypassrls=f) secdef=t search_path_pinned=t app_user_execute=true public_execute=f
+F:manages_assessment | security-definer | PASS | owner=sdz_schema_owner (super=f bypassrls=f) secdef=t search_path_pinned=t app_user_execute=true public_execute=f
+F:manages_institution | security-definer | PASS | owner=sdz_schema_owner (super=f bypassrls=f) secdef=t search_path_pinned=t app_user_execute=true public_execute=f
+F:student_has_module | security-definer | PASS | owner=postgres (super=t bypassrls=t) secdef=t search_path_pinned=t app_user_execute=true public_execute=f
+F:teaches_group | security-definer | PASS | owner=postgres (super=t bypassrls=t) secdef=t search_path_pinned=t app_user_execute=true public_execute=f
+F:teaches_module | security-definer | PASS | owner=postgres (super=t bypassrls=t) secdef=t search_path_pinned=t app_user_execute=true public_execute=f
+F0 | security-definer | INFO | 12 of 12 expected helper functions exist
+P1 | owner-privileges | PASS | postgres.assessments=true, postgres.group_memberships=true, postgres.groups=true, postgres.modules=true, postgres.profiles=true, postgres.user_roles=true, sdz_schema_owner.assessments=true, sdz_schema_owner.group_memberships=true, sdz_schema_owner.groups=true, sdz_schema_owner.modules=true, sdz_schema_owner.profiles=true, sdz_schema_owner.user_roles=true
+X1 | recursion | FAIL | RLS re-applies inside helper (owner is not table owner / bypass): can_access_assessment->assessments [policy calls a helper: RECURSION]; current_institution->profiles [policy calls a helper: RECURSION]; has_role->user_roles [policy calls a helper: RECURSION]; institution_access_valid->institutions [policy calls a helper: RECURSION]; is_institution_admin->profiles [policy calls a helper: RECURSION]; is_institution_admin->user_roles [policy calls a helper: RECURSION]; manages_assessment->assessments [policy calls a helper: RECURSION]; manages_institution->user_roles [policy calls a helper: RECURSION]
+A1 | ai-gateway | PASS | SELECT on tool tables: academic_levels=true, announcements=true, assessments=true, attendance_records=true, classes=true, enrollments=true, group_memberships=true, groups=true, institutions=true, modules=true, results=true, rooms=true, schedules=true, subjects=true, user_roles=true, user_sessions=true
+A2 | ai-gateway | PASS | profiles columns for sdz_app_user: first_name=t email=t | password_hash=f totp_secret=f (must be false)
+A3 | ai-gateway | INFO | auth.uid() reads app.current_user_id: true
+M1 | parity | INFO | server_version=16.15 (Ubuntu 16.15-0ubuntu0.24.04.1); public tables=45; policies=70; public functions=77
+M2 | parity | WARN | AI migration present? schema ai=f role ai_service=t (expected false/false: migrations 0001/0002 of the AI service were never applied)
