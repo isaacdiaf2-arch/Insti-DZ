@@ -9,6 +9,7 @@ import {
   DEMO_INSTITUTION_NAME,
   type DemoRoleKey,
 } from "@/lib/demo.shared";
+import { assertDemoModeAllowed } from "@/lib/demo-policy";
 
 export const DEMO_IDS = {
   institution: DEMO_INSTITUTION_ID,
@@ -49,6 +50,7 @@ function todayDateString(): string {
  * (institution_admin, teacher, student) plus linked academic records exist in PostgreSQL.
  */
 export async function ensureDemoEnvironment(db: DbClient) {
+  assertDemoModeAllowed();
   const repo = authRepository(db);
   const validSubscriptionEnd = futureDateString(365);
 

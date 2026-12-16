@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { DbClient } from "@/server/db/adapter";
 import { SESSION_TTL_SECONDS, sortRoleRows } from "@/lib/auth.shared";
+import { isDemoEmail } from "@/lib/demo.shared";
+import { DEMO_DISABLED_ERROR_MESSAGE, isDemoModeAllowed, isDemoPrincipal } from "@/lib/demo-policy";
 import { authRepository } from "./auth.repository";
 import {
   getAuthSecret,
@@ -64,7 +66,23 @@ export function authService(db: DbClient, secret?: string) {
         throw new AuthError("البريد الإلكتروني وكلمة المرور مطلوبان.", 400);
       }
 
+      if (!isDemoModeAllowed() && isDemoEmail(email)) {
+        throw new AuthError(DEMO_DISABLED_ERROR_MESSAGE, 403);
+      }
+
       const profile = await repo.findAuthRecordByEmail(email);
+      if (
+        profile &&
+        !isDemoModeAllowed() &&
+        isDemoPrincipal({
+          userId: profile.id,
+          institutionId: profile.institution_id,
+          email: profile.email,
+        })
+      ) {
+        throw new AuthError(DEMO_DISABLED_ERROR_MESSAGE, 403);
+      }
+
       if (!profile || !profile.password_hash || !verifyPassword(passwordAttempt, profile.password_hash)) {
         if (profile) {
           await repo.logAuthEvent({
@@ -141,6 +159,16 @@ export function authService(db: DbClient, secret?: string) {
       if (!profile) {
         throw new AuthError("الحساب غير موجود.", 401);
       }
+      if (
+        !isDemoModeAllowed() &&
+        isDemoPrincipal({
+          userId: profile.id,
+          institutionId: profile.institution_id,
+          email: profile.email,
+        })
+      ) {
+        throw new AuthError(DEMO_DISABLED_ERROR_MESSAGE, 403);
+      }
       if (profile.institution_id) {
         const inst = await repo.getInstitutionStatus(profile.institution_id);
         if (inst && inst.status === "suspended") {
@@ -204,6 +232,16 @@ export function authService(db: DbClient, secret?: string) {
       const profile = await repo.findAuthRecordById(userId);
       if (!profile) {
         throw new AuthError("الحساب غير موجود.", 401);
+      }
+      if (
+        !isDemoModeAllowed() &&
+        isDemoPrincipal({
+          userId: profile.id,
+          institutionId: profile.institution_id,
+          email: profile.email,
+        })
+      ) {
+        throw new AuthError(DEMO_DISABLED_ERROR_MESSAGE, 403);
       }
       if (profile.institution_id) {
         const inst = await repo.getInstitutionStatus(profile.institution_id);

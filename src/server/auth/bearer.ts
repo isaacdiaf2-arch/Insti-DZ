@@ -1,6 +1,7 @@
 import { getAuthSecret, verifySessionToken } from "./crypto";
 import { authRepository } from "./auth.repository";
 import { sortRoleRows } from "@/lib/auth.shared";
+import { isDemoModeAllowed, isDemoPrincipal } from "@/lib/demo-policy";
 import type { DbClient } from "@/server/db/adapter";
 
 export type BearerAuthContext = {
@@ -73,6 +74,17 @@ export async function authenticateBearerToken(
   const authoritativeRole = primaryRoleRow?.role ?? "student";
   const authoritativeInstitutionId =
     primaryRoleRow?.institution_id ?? profile.institution_id ?? null;
+
+  if (
+    !isDemoModeAllowed() &&
+    isDemoPrincipal({
+      userId: profile.id,
+      institutionId: authoritativeInstitutionId ?? profile.institution_id,
+      email: profile.email,
+    })
+  ) {
+    throw new Error("Unauthorized: Demo mode is disabled in production");
+  }
 
   return {
     supabase: db,

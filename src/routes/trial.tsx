@@ -21,7 +21,7 @@ export const Route = createFileRoute("/trial")({
     try {
       return await getDemoModeStatus();
     } catch {
-      return { enabled: true };
+      return { enabled: false };
     }
   },
   head: () => ({
@@ -55,7 +55,7 @@ function TrialPage() {
   const [demoBusy, setDemoBusy] = useState<DemoRoleKey | null>(null);
   const demoStatus = Route.useLoaderData();
   const showDemoAccounts =
-    import.meta.env.VITE_ENABLE_DEMO_MODE !== "false" && (demoStatus?.enabled ?? true);
+    import.meta.env.VITE_ENABLE_DEMO_MODE !== "false" && (demoStatus?.enabled ?? false);
 
   async function enterTrial(role: DemoRoleKey) {
     setDemoBusy(role);

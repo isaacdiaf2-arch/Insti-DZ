@@ -55,3 +55,12 @@ export const DEMO_ACCOUNTS: Record<
     description: "متابعة الدروس واجتياز الاختبارات ومطالعة النتائج.",
   },
 };
+
+const DEMO_EMAIL_SET = new Set<string>([
+  ...Object.values(DEMO_ACCOUNTS).map((account) => account.email.toLowerCase()),
+  DEMO_INSTITUTION_EMAIL.toLowerCase(),
+]);
+
+export function isDemoEmail(email: string | null | undefined): boolean {
+  return typeof email === "string" && DEMO_EMAIL_SET.has(email.trim().toLowerCase());
+}

@@ -969,7 +969,11 @@ describe("Part 1 Security & Auth Hardening Suite", () => {
         expect(assertActivityLogPinConfigured()).toBe("987654");
 
         process.env.NODE_ENV = "production";
+        delete process.env.ENABLE_DEMO_MODE;
+        expect(isDemoModeAllowed()).toBe(false);
         process.env.ENABLE_DEMO_MODE = "false";
+        expect(isDemoModeAllowed()).toBe(false);
+        process.env.ENABLE_DEMO_MODE = "1";
         expect(isDemoModeAllowed()).toBe(false);
         process.env.ENABLE_DEMO_MODE = "true";
         expect(isDemoModeAllowed()).toBe(true);

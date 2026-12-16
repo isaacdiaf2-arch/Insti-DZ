@@ -1,10 +1,9 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { DEMO_ACCOUNTS, DEMO_ROLE_HOME, type DemoRoleKey } from "./demo.shared";
+import { assertDemoModeAllowed, isDemoModeAllowed } from "./demo-policy";
 
-export function isDemoModeAllowed(): boolean {
-  return process.env.ENABLE_DEMO_MODE !== "false";
-}
+export { isDemoModeAllowed };
 
 export const getDemoModeStatus = createServerFn({ method: "GET" }).handler(async () => ({
   enabled: isDemoModeAllowed(),
@@ -13,16 +12,14 @@ export const getDemoModeStatus = createServerFn({ method: "GET" }).handler(async
 /**
  * Provisions (idempotently) the isolated demo institution and its three role accounts,
  * then authenticates the requested role through the real authService + session store
- * and sets the HttpOnly session cookie. Can be disabled via ENABLE_DEMO_MODE=false.
+ * and sets the HttpOnly session cookie. Disabled in production unless ENABLE_DEMO_MODE==="true".
  */
 export const startDemoSession = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) =>
     z.object({ role: z.enum(["institution_admin", "teacher", "student"]) }).parse(data),
   )
   .handler(async ({ data }) => {
-    if (!isDemoModeAllowed()) {
-      throw new Error("وضع التجربة غير متاح في بيئة الإنتاج.");
-    }
+    assertDemoModeAllowed();
 
     try {
       const [{ getServiceDb }, { ensureDemoEnvironment }, { authService }, { applyServerSessionCookie, getClientMeta }] =

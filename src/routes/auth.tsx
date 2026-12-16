@@ -26,7 +26,7 @@ export const Route = createFileRoute("/auth")({
     try {
       return await getDemoModeStatus();
     } catch {
-      return { enabled: true };
+      return { enabled: false };
     }
   },
   head: () => ({
@@ -76,7 +76,7 @@ function AuthPage() {
 
   const demoStatus = Route.useLoaderData();
   const showDemoAccounts =
-    import.meta.env.VITE_ENABLE_DEMO_MODE !== "false" && (demoStatus?.enabled ?? true);
+    import.meta.env.VITE_ENABLE_DEMO_MODE !== "false" && (demoStatus?.enabled ?? false);
 
   const rawRedirect = search.redirect;
   const destination =

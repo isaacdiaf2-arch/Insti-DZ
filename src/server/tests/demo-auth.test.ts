@@ -6,11 +6,13 @@ import {
   DEMO_INSTITUTION_EMAIL,
   DEMO_INSTITUTION_ID,
   DEMO_ROLE_HOME,
+  isDemoEmail,
   isDemoInstitutionId,
   isDemoUserId,
   type DemoRoleKey,
 } from "@/lib/demo.shared";
 import { isDemoModeAllowed } from "@/lib/demo.functions";
+import { assertDemoModeAllowed, DEMO_DISABLED_ERROR_MESSAGE } from "@/lib/demo-policy";
 import { ensureDemoEnvironment } from "@/server/demo/demo.service";
 import { authService } from "@/server/auth/auth.service";
 import { authenticateBearerToken } from "@/server/auth/bearer";
@@ -253,19 +255,23 @@ function createInMemoryDb() {
 }
 
 describe("Demo Accounts Authentication, Idempotent Provisioning & RBAC", () => {
-  it("keeps demo mode controllable via ENABLE_DEMO_MODE across production and development", () => {
+  it("disables demo mode in production unless ENABLE_DEMO_MODE==='true' while preserving development/test behavior", () => {
     const prevNodeEnv = process.env.NODE_ENV;
     const prevDemo = process.env.ENABLE_DEMO_MODE;
     try {
       process.env.NODE_ENV = "production";
       delete process.env.ENABLE_DEMO_MODE;
-      expect(isDemoModeAllowed()).toBe(true);
-
-      process.env.ENABLE_DEMO_MODE = "false";
       expect(isDemoModeAllowed()).toBe(false);
+      expect(() => assertDemoModeAllowed()).toThrow(DEMO_DISABLED_ERROR_MESSAGE);
+
+      for (const nonTrueValue of ["false", "", "1", "yes", "TRUE", " true "]) {
+        process.env.ENABLE_DEMO_MODE = nonTrueValue;
+        expect(isDemoModeAllowed()).toBe(false);
+      }
 
       process.env.ENABLE_DEMO_MODE = "true";
       expect(isDemoModeAllowed()).toBe(true);
+      expect(() => assertDemoModeAllowed()).not.toThrow();
 
       process.env.NODE_ENV = "development";
       delete process.env.ENABLE_DEMO_MODE;
@@ -273,6 +279,14 @@ describe("Demo Accounts Authentication, Idempotent Provisioning & RBAC", () => {
 
       process.env.ENABLE_DEMO_MODE = "false";
       expect(isDemoModeAllowed()).toBe(false);
+
+      process.env.NODE_ENV = "test";
+      delete process.env.ENABLE_DEMO_MODE;
+      expect(isDemoModeAllowed()).toBe(true);
+
+      expect(isDemoModeAllowed({ NODE_ENV: "production" })).toBe(false);
+      expect(isDemoModeAllowed({ NODE_ENV: "production", ENABLE_DEMO_MODE: "true" })).toBe(true);
+      expect(isDemoModeAllowed(null as unknown as Record<string, string | undefined>)).toBe(false);
     } finally {
       if (prevNodeEnv !== undefined) process.env.NODE_ENV = prevNodeEnv;
       else delete process.env.NODE_ENV;
@@ -281,7 +295,98 @@ describe("Demo Accounts Authentication, Idempotent Provisioning & RBAC", () => {
     }
   });
 
-  it("identifies reserved demo institution and user UUIDs strictly", () => {
+  it("blocks demo provisioning, direct demo login, TOTP/vault issuance, and existing demo bearer sessions in production without affecting real users", async () => {
+    const store = createInMemoryDb();
+    const secret = "test-demo-prod-guard-secret-32-chars-2026";
+    const { hashPassword } = await import("@/server/auth/crypto");
+
+    // Seed demo environment while in test mode, plus a real institutional account
+    const seeded = await ensureDemoEnvironment(store.client);
+    const demoAuth = authService(store.client, secret);
+    const issuedInDev = await demoAuth.authenticateUser(
+      DEMO_ACCOUNTS.institution_admin.email,
+      DEMO_ACCOUNTS.institution_admin.password,
+    );
+    expect(issuedInDev.token).toBeTruthy();
+
+    const realInstId = "aaaaaaaa-0000-4000-8000-000000000099";
+    const realUserId = "bbbbbbbb-0000-4000-8000-000000000099";
+    const realEmail = "director@real-school.dz";
+    const realPass = "RealStrongPass#2026";
+    store.tableRows("institutions").push({
+      id: realInstId,
+      name: "مدرسة حقيقية",
+      email: "contact@real-school.dz",
+      status: "active",
+    });
+    store.tableRows("profiles").push({
+      id: realUserId,
+      email: realEmail,
+      first_name: "أحمد",
+      last_name: "مدير",
+      institution_id: realInstId,
+      password_hash: hashPassword(realPass),
+      totp_enabled: false,
+    });
+    store.tableRows("user_roles").push({
+      user_id: realUserId,
+      role: "institution_admin",
+      institution_id: realInstId,
+    });
+
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevDemo = process.env.ENABLE_DEMO_MODE;
+    try {
+      process.env.NODE_ENV = "production";
+      delete process.env.ENABLE_DEMO_MODE;
+
+      // 1. Provisioning blocked
+      await expect(ensureDemoEnvironment(store.client)).rejects.toThrow(DEMO_DISABLED_ERROR_MESSAGE);
+
+      // 2. Direct login via credentials blocked for all demo roles (even though DB rows exist)
+      const sessionCountBefore = store.tableRows("user_sessions").length;
+      for (const role of ["institution_admin", "teacher", "student"] as DemoRoleKey[]) {
+        await expect(
+          demoAuth.authenticateUser(DEMO_ACCOUNTS[role].email, DEMO_ACCOUNTS[role].password),
+        ).rejects.toThrow(DEMO_DISABLED_ERROR_MESSAGE);
+      }
+      expect(store.tableRows("user_sessions")).toHaveLength(sessionCountBefore);
+
+      // 3. Direct session issuance / post-TOTP issuance blocked for demo user IDs
+      await expect(demoAuth.issueSessionOrChallengeForUser(seeded.adminId)).rejects.toThrow(
+        DEMO_DISABLED_ERROR_MESSAGE,
+      );
+      await expect(demoAuth.issueSessionAfterTotp(seeded.studentId)).rejects.toThrow(
+        DEMO_DISABLED_ERROR_MESSAGE,
+      );
+
+      // 4. Existing active demo bearer/cookie token rejected on protected server calls
+      await expect(
+        authenticateBearerToken(issuedInDev.token!, store.client, secret, {
+          requireSessionRecord: true,
+        }),
+      ).rejects.toThrow(/Demo mode is disabled in production/i);
+
+      // 5. Real user login and bearer verification still succeed in production
+      const realLogin = await demoAuth.authenticateUser(realEmail, realPass);
+      expect(realLogin.requiresTotp).toBe(false);
+      expect(realLogin.token).toBeTruthy();
+
+      const realCtx = await authenticateBearerToken(realLogin.token!, store.client, secret, {
+        requireSessionRecord: true,
+      });
+      expect(realCtx.userId).toBe(realUserId);
+      expect(realCtx.claims.role).toBe("institution_admin");
+      expect(realCtx.claims.institution_id).toBe(realInstId);
+    } finally {
+      if (prevNodeEnv !== undefined) process.env.NODE_ENV = prevNodeEnv;
+      else delete process.env.NODE_ENV;
+      if (prevDemo !== undefined) process.env.ENABLE_DEMO_MODE = prevDemo;
+      else delete process.env.ENABLE_DEMO_MODE;
+    }
+  });
+
+  it("identifies reserved demo institution, emails, and user UUIDs strictly", () => {
     expect(isDemoInstitutionId(DEMO_INSTITUTION_ID)).toBe(true);
     expect(isDemoInstitutionId(DEMO_INSTITUTION_ID.toUpperCase())).toBe(true);
     expect(isDemoInstitutionId("99999999-9999-9999-9999-999999999999")).toBe(false);
@@ -292,6 +397,11 @@ describe("Demo Accounts Authentication, Idempotent Provisioning & RBAC", () => {
     }
     expect(isDemoUserId("99999999-9999-9999-9999-999999999999")).toBe(false);
     expect(isDemoUserId(undefined)).toBe(false);
+
+    expect(isDemoEmail("DEMO.ADMIN@STUDYDz.DZ")).toBe(true);
+    expect(isDemoEmail(DEMO_INSTITUTION_EMAIL)).toBe(true);
+    expect(isDemoEmail("director@real-school.dz")).toBe(false);
+    expect(isDemoEmail(null)).toBe(false);
   });
 
   it("provisions isolated demo institution, accounts, academic graph, and authenticates each role cleanly", async () => {
